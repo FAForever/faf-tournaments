@@ -617,6 +617,9 @@ function cleanSwissExtras(src, prev) {
     // single-elimination playoffs only: the two beaten semi-finalists play for 3rd
     s2Third: pick('s2Third', 0, v => (v ? 1 : 0))
   };
+  // double-elimination playoffs only: the bottom half of the playoff seeds start in the losers
+  // bracket (decision 86). On the plan only when on, so every other plan stays as it was.
+  if (out.stage2 && out.s2Type === 'double' && pick('s2Split', 0, v => (v ? 1 : 0))) out.s2Split = 1;
   // A cut of 1 loss is just single elimination and a cut of 1 win is a one-round event; both
   // are legal but pointless, so they are left alone rather than "corrected" behind the organizer.
   return out;
@@ -651,6 +654,20 @@ function buildStageTwo(ex, cfgSrc) {
   const R = Math.max(1, log2i(nextPow2(cut)));
   const spread = last => { const a = []; for (let i = 0; i < R; i++) a.push(i === R - 1 ? last : ex.s2Bo); return a; };
   if (ex.s2Type === 'double') {
+    // split (decision 86): the top half start in a winners bracket one round shorter, the bottom
+    // half in the losers bracket, and the seeds do not pick (their first match is set by the split)
+    if (ex.s2Split && cut >= 4) {
+      const Rs = Math.max(2, R);
+      // every winners and losers round at the playoff length, the grand final at its own
+      const fill = len => Array.from({ length: len }, () => ex.s2Bo);
+      return {
+        type: 'double', cutTo: cut, split: 1,
+        wb: cleanBoList(Array.isArray(c.s2wb) && c.s2wb.length ? c.s2wb : fill(Rs - 1), Rs - 1),
+        lb: cleanBoList(Array.isArray(c.s2lb) && c.s2lb.length ? c.s2lb : fill(2 * Rs - 2), 2 * Rs - 2),
+        gf: ex.s2Gf, lbHandicap: ex.s2Hcap ? 1 : 0, pickPhase: 0,
+        pickMode: cleanPickMode(ex.pickMode), built: 0, field: []
+      };
+    }
     return {
       type: 'double', cutTo: cut,
       wb: cleanBoList(Array.isArray(c.s2wb) && c.s2wb.length ? c.s2wb : spread(ex.s2Bo), R),
@@ -695,6 +712,13 @@ function divisionsAllowed(competition, bracketType) {
 }
 // A Swiss with divisions has no playoffs after it: each division ends in its own final.
 const SWISS_DIVS_NO_PLAYOFFS = 'Divisions and playoffs after the Swiss do not go together: every division plays its own Swiss and final. Turn the playoffs off, or play one bracket.';
+// Why the bottom half of the playoffs cannot start in the losers bracket (decision 86), or null.
+function swissSplitProblem(ex, pickOn) {
+  if (!ex || !ex.stage2 || !ex.s2Split) return null;
+  if ((parseInt(ex.s2CutTo, 10) || 0) < 4) return 'Starting the bottom half in the losers bracket needs at least 4 teams in the playoffs';
+  if (pickOn) return 'The seeds cannot choose their playoff opponents when the bottom half start in the losers bracket: turn one of them off';
+  return null;
+}
 function divisionTeams(t, d) { return (t.teams || []).filter(x => (x.division || 0) === d); }
 // The tournament's champion: with divisions, the top division's.
 function tournamentChampion(t) { return divisionsOn(t) ? divisionChampion(t, 1) : (t.championTeamId || null); }
@@ -3788,6 +3812,10 @@ async function handleAPI(req, res, url) {
     }
     // a Swiss with divisions (decision 77) has no playoffs after it
     if (competition === 'team' && bracketType === 'swiss' && cleanDivisions(b.divisions) >= 2 && plan && plan.stage2) return bad(res, SWISS_DIVS_NO_PLAYOFFS);
+    if (competition === 'team' && bracketType === 'swiss' && plan) {
+      const why = swissSplitProblem(plan, !!b.pickOpponents);
+      if (why) return bad(res, why);
+    }
     // nor has a qualifying bracket, which cannot end early either (decision 84)
     if (competition === 'team' && (bracketType === 'single' || bracketType === 'double') && plan && plan.stage2) {
       const why = elimPlayoffsProblem(plan, { stopAtAlive: intIn(b.stopAtAlive, 0, 128, 0), divisions: cleanDivisions(b.divisions) }, null);
@@ -6929,6 +6957,7 @@ async function handleAPI(req, res, url) {
       if (t.status !== 'running') return bad(res, 'This tournament has already finished');
       const pick = ['off', 'half', 'unbeaten', 'bottom'].indexOf(b.pick) >= 0 ? b.pick : null;
       if (!pick) return bad(res, 'Choose who picks: nobody, the top half of the seeds, the unbeaten, or the unbeaten from the lowest record');
+      if (pick !== 'off' && t.stage2.split) return bad(res, 'The bottom half of the playoffs start in the losers bracket, so the seeds do not choose their opponents');
       const minutes = intIn(b.minutes, 0, 1440, parseInt(t.pickMinutes, 10) || 0);
       // The tiebreak decides the playoff seeds - who picks, in what order, and where they sit - so
       // it is part of the playoff setup. Absent means "leave it as it is". The 3-0s-from-the-3-2s
@@ -7555,6 +7584,12 @@ async function handleAPI(req, res, url) {
         const pbIn = b.plan || {};
         const s2After = pbIn.stage2 !== undefined ? !!pbIn.stage2 : !!(t.plan && t.plan.stage2);
         if (compAfter === 'team' && newBt === 'swiss' && divsAfter >= 2 && s2After) return bad(res, SWISS_DIVS_NO_PLAYOFFS);
+        // the bottom half starting in the losers bracket (decision 86)
+        if (compAfter === 'team' && newBt === 'swiss') {
+          const pickAfter = b.pickOpponents !== undefined ? !!b.pickOpponents : !!t.pickOpponents;
+          const why = swissSplitProblem(cleanSwissExtras(pbIn, (t.plan && typeof t.plan === 'object') ? t.plan : {}), pickAfter);
+          if (why) return bad(res, why);
+        }
         // a qualifying bracket before playoffs (decision 84): not with an early end, nor with divisions
         if (compAfter === 'team' && (newBt === 'single' || newBt === 'double')) {
           const opIn = (t.plan && t.plan.s2CutTo !== undefined && t.plan.bo === undefined) ? t.plan : {};
@@ -8773,6 +8808,7 @@ async function handleAPI(req, res, url) {
           // Config sent with the start wins; the stored plan is the default. Both go through
           // the same cleaner so the create form, the format panel and the start dialog agree.
           const ex = cleanSwissExtras(c, t.plan || {});
+          { const why = swissSplitProblem(ex, !!t.pickOpponents); if (why) return bad(res, why); }
           // King / Prince (decision 77): every division plays its own Swiss with these settings,
           // so the number of rounds is worked out for the biggest one.
           const divs = divisionsOn(t) ? t.divisions : 0;
@@ -8825,7 +8861,8 @@ async function handleAPI(req, res, url) {
           t.cfg.drawSeed = t.cfg.drawSeed || (t.id + '-' + uid(8));
           t.stage2 = buildStageTwo(Object.assign({}, ex, { pickPhase: t.pickOpponents ? 1 : 0, pickMode: t.pickMode }), c);
           if (t.stage2) {
-            if (t.stage2.cutTo >= n) return bad(res, 'The playoff cut (' + t.stage2.cutTo + ') must be smaller than the field (' + n + ')');
+            // everyone may go through: the Swiss then only seeds the playoffs (decision 86)
+            if (t.stage2.cutTo > n) return bad(res, 'The playoffs take ' + t.stage2.cutTo + ' teams, but only ' + n + ' are in. Lower the number on the Format panel.');
             t.cfg.final = 0;   // the playoff bracket replaces the single swiss final
           }
           if (divs) {

@@ -935,6 +935,10 @@ async function drawAdmin(el) {
             <label id="af_sw2thirdWrap" style="display:${p.s2Type !== 'double' ? 'flex' : 'none'};align-items:center;gap:9px;cursor:pointer;text-transform:none;font-family:var(--body);font-size:13px;color:var(--text);margin-top:8px">
               <input type="checkbox" id="af_sw2third"${p.s2Third ? ' checked' : ''}> 3rd place match: the two beaten semi-finalists play for 3rd
             </label>
+            <label id="af_sw2splitWrap" style="display:${p.s2Type === 'double' ? 'flex' : 'none'};align-items:center;gap:9px;cursor:pointer;text-transform:none;font-family:var(--body);font-size:13px;color:var(--text);margin-top:8px">
+              <input type="checkbox" id="af_sw2split"${p.s2Split ? ' checked' : ''}> Split: the top half of the qualifiers start in the winners bracket, the bottom half in the losers bracket
+            </label>
+            <p class="muted small" id="af_sw2splitWhy" style="margin:4px 0 0;display:none"></p>
             <p class="muted small" style="margin:8px 0 0">The single top-2 final above is replaced by the bracket while this is on.</p>
           </div>
         </div>
@@ -1930,6 +1934,20 @@ async function drawAdmin(el) {
         if (g('af_divNames')) g('af_divNames').style.display = nd > 1 ? 'flex' : 'none';
       }
       if (g('af_sw2thirdWrap')) g('af_sw2thirdWrap').style.display = (g('af_sw2type') && g('af_sw2type').value === 'double') ? 'none' : 'flex';
+      // split (decision 86): double elimination playoffs only; the seeds then do not pick
+      {
+        const dblPo = !!(g('af_sw2type') && g('af_sw2type').value === 'double');
+        if (g('af_sw2splitWrap')) g('af_sw2splitWrap').style.display = dblPo ? 'flex' : 'none';
+        const splitOn = !!(bt === 'swiss' && dblPo && g('af_sw2') && g('af_sw2').checked && g('af_sw2split') && g('af_sw2split').checked);
+        const why = g('af_sw2splitWhy');
+        if (why) {
+          const n = parseInt((g('af_sw2cut') || {}).value, 10) || 8;
+          why.style.display = splitOn ? '' : 'none';
+          why.textContent = splitOn ? 'Like Challonge\u2019s "Split participants": with ' + n + ' through, ' + swissSplitText(n)
+            + '. The teams through can be everyone: the Swiss then only seeds the playoffs. Nobody chooses their opponent.' : '';
+        }
+        if (g('af_pick')) { if (splitOn && g('af_pick').checked) g('af_pick').checked = false; g('af_pick').disabled = splitOn; }
+      }
       if (g('af_swCutBox')) g('af_swCutBox').style.display = (g('af_swcuts') && g('af_swcuts').checked) ? 'block' : 'none';
       // record cuts work out their own round count, so the planned number only shows without them
       if (g('af_swRoundsWrap')) g('af_swRoundsWrap').style.display = (g('af_swcuts') && g('af_swcuts').checked) ? 'none' : 'block';
@@ -2014,7 +2032,7 @@ async function drawAdmin(el) {
       g('af_ffinalsize').style.display = g('af_ffinalmode').value === '1' ? '' : 'none';
       syncPm();
     };
-    for (const id of ['af_comp', 'af_size', 'af_form', 'af_bt', 'af_fsize', 'af_fmode', 'af_fcutmode', 'af_ffinalmode', 'af_perRound', 'af_swcuts', 'af_sw2', 'af_pick', 'af_stopOn', 'af_pickMode', 'af_swwin', 'af_swloss', 'af_sw2type', 'af_divisions', 'af_swfinal', 'af_elimOn', 'af_elimType', 'af_elimCut']) { const e = g(id); if (e) e.onchange = sync; }
+    for (const id of ['af_comp', 'af_size', 'af_form', 'af_bt', 'af_fsize', 'af_fmode', 'af_fcutmode', 'af_ffinalmode', 'af_perRound', 'af_swcuts', 'af_sw2', 'af_pick', 'af_stopOn', 'af_pickMode', 'af_swwin', 'af_swloss', 'af_sw2type', 'af_sw2split', 'af_sw2cut', 'af_divisions', 'af_swfinal', 'af_elimOn', 'af_elimType', 'af_elimCut']) { const e = g(id); if (e) e.onchange = sync; }
     sync();
 
     g('af_save').onclick = async () => {
@@ -2059,6 +2077,7 @@ async function drawAdmin(el) {
             body.plan.s2Final = g('af_sw2final').value;
             body.plan.s2Gf = g('af_sw2final').value;
             body.plan.s2Third = (g('af_sw2type').value !== 'double' && g('af_sw2third') && g('af_sw2third').checked) ? 1 : 0;
+            body.plan.s2Split = (g('af_sw2type').value === 'double' && g('af_sw2split') && g('af_sw2split').checked) ? 1 : 0;
           }
         }
         if ((g('af_bt').value === 'single' || g('af_bt').value === 'double') && g('af_elimOn')) {

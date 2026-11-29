@@ -258,7 +258,7 @@ function mLabelFull(m) {
   return (m && m.division && divisionsOnT()) ? divisionNameOf(m.division).toUpperCase() + ' ' + core : core;
 }
 function mLabel(m) {
-  if (m.bracket === 'gf') return T.bracketType === 'swiss' ? 'FINAL' : 'GRAND FINAL';
+  if (m.bracket === 'gf') return (T.bracketType === 'swiss' && !(T.stage2 && T.stage2.type === 'double')) ? 'FINAL' : 'GRAND FINAL';
   if (m.bracket === '3p') return '3RD PLACE';
   if (m.bracket === 'sw') return 'R' + m.round + ' M' + (m.index + 1);
   if (m.bracket === 'dc') {
@@ -2973,6 +2973,8 @@ function playoffPickText(pick, t) {
   if (pick === 'unbeaten') return 'Only the unbeaten (' + playoffUnbeatenLabel(t) + ') pick their opponent, everyone else is drawn';
   if (pick === 'bottom') return 'Only the unbeaten (' + playoffUnbeatenLabel(t) + ') pick, from the ' + playoffBottomLabel(t) + 's; everyone else is seeded';
   if (pick === 'half') return 'The top half of the playoff seeds pick their opponent';
+  // split (decision 86): the Swiss standing decides who starts in which bracket
+  if (swissSplitOn(t || T)) return 'Nobody picks: split by the Swiss standings, the top half into the winners bracket, the bottom half into the losers bracket';
   return 'Nobody picks: the bracket is seeded from the Swiss standings';
 }
 // "A's pick of B" for the pick an undo would take back, or '' when there is none.
@@ -3018,6 +3020,8 @@ function wirePlayoffActions(root) {
 // How the playoff matchups came about, for the line above the bracket. Everyone can read this.
 function playoffOriginHTML() {
   const p = T.picks;
+  // split (decision 86): who started where, by Swiss standing
+  if (T.stage2 && T.stage2.split) return esc('Seeded from the Swiss standings below: ' + swissSplitText((T.stage2.field || []).length || T.stage2.cutTo) + '.');
   if (!p || p.forWhat !== 'stage2' || p.status !== 'done') return esc('Seeded from the Swiss standings below.');
   const vs = pr => esc(teamName(pr[0])) + ' vs ' + esc(teamName(pr[1]));
   const chosen = (p.order || []).filter(id => p.picks[id]).map(id => [id, p.picks[id]]);
@@ -3039,16 +3043,18 @@ function playoffSetupPanelHTML() {
   else if (!P.built) state = 'The players are choosing their playoff opponents right now (see the Bracket tab). The clock can still be changed, and the playoffs can be redone with a different setting.';
   else state = 'The playoff bracket is set up. Until the first playoff match starts - a result, a score, or a single map or faction ban - the last pick can be undone or the playoffs redone.';
   const opt = v => `<option value="${v}"${P.pick === v ? ' selected' : ''}>${esc(playoffPickText(v))}</option>`;
+  // split (decision 86): nobody picks, so the only choice is the order within a record
+  const split = !!(T.stage2 && T.stage2.split);
   return `<div class="panel section" id="playoffPanel"><h2>Playoffs</h2>
     <p class="muted small" style="margin:6px 0 10px">${esc(state)}</p>
     ${P.locked
       ? `<div class="infocell"><div class="mono small muted">SET UP AS</div><div>${esc(playoffPickText(P.pick))}</div><div class="muted small">${esc(swissTiebreakText(T.tiebreak))}</div></div>`
       : `<label>When the Swiss stage ends</label>
-    <select id="po_pick">${opt('off')}${opt('half')}${opt('unbeaten')}${opt('bottom')}</select>
+    <select id="po_pick">${opt('off')}${split ? '' : opt('half') + opt('unbeaten') + opt('bottom')}</select>
     <div id="po_help" class="muted small" style="margin:6px 0 0"></div>
     <label>Order within the same record</label>
     <select id="po_tb"><option value="gd"${T.tiebreak !== 'beaten' ? ' selected' : ''}>Game difference</option><option value="beaten"${T.tiebreak === 'beaten' ? ' selected' : ''}>Sum of the scores of the opponents beaten, then random</option></select>
-    <div class="muted small" style="margin:6px 0 0">Decides who goes through, the playoff seeds and so who picks and in what order.</div>
+    <div class="muted small" style="margin:6px 0 0">${split ? 'Decides who goes through and the playoff seeds, and so who starts in which bracket.' : 'Decides who goes through, the playoff seeds and so who picks and in what order.'}</div>
     <div id="po_minsRow" class="row" style="gap:10px;align-items:flex-end;margin-top:8px">
       <div style="width:170px"><div class="muted small">Time limit per pick</div><input type="number" id="po_mins" min="0" max="1440" value="${T.pickMinutes || 0}"></div>
       <div class="muted small" style="flex:1;padding-bottom:8px">Minutes. 0 means no limit. A pick that runs out of time gets the standard bracket matchup.</div>
@@ -3117,7 +3123,9 @@ function wirePlayoffSetup() {
       ? 'Everyone who went through the Swiss without a loss chooses their opponent from the rest of the qualifiers, in seed order. The players left over are then drawn against each other at random, a different record against each other where possible' + example + '.'
       : v === 'half'
         ? 'Seeds 1-' + (cut / 2) + ' of the playoff choose their opponent from seeds ' + (cut / 2 + 1) + '-' + cut + ', in seed order.'
-        : 'Standard seeding: the best Swiss record meets the lowest qualifier, and so on.';
+        : T.stage2 && T.stage2.split
+          ? 'Split: ' + swissSplitText(cut) + '; in each bracket the best meets the lowest. Nobody picks.'
+          : 'Standard seeding: the best Swiss record meets the lowest qualifier, and so on.';
     if (v !== 'off' && !full) h += ' Picking needs a playoff of 4, 8, 16 or 32 players; with ' + cut + ' it is seeded instead.';
     help.textContent = h;
     save.textContent = (P.made && changed()) ? 'Redo the playoffs with this setting' : 'Save';
@@ -3645,7 +3653,9 @@ function drawSwissRounds(el) {
     fillQueue(q, dcs.slice().sort((a, b) => (a.round - b.round) || ((a.index || 0) - (b.index || 0))), true);
     el.prepend(sec);
   }
-  const gf = T.matches.find(m => m.bracket === 'gf');
+  // The Swiss's own final. Double elimination playoffs have a grand final too, but it is on the
+  // playoff bracket above, so it is not shown here again (decision 86).
+  const gf = stageTwoLive() ? null : T.matches.find(m => m.bracket === 'gf');
   if (gf) {
     const sec = document.createElement('div');
     sec.className = 'panel section';
