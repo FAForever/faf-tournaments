@@ -581,6 +581,10 @@ async function renderHost() {
               <label id="pSwS2ThirdWrap" style="display:flex;align-items:center;gap:9px;cursor:pointer;text-transform:none;font-family:var(--body);font-size:13px;color:var(--text);margin-top:8px">
                 <input type="checkbox" id="pSwS2Third"> 3rd place match: the two beaten semi-finalists play for 3rd
               </label>
+              <label id="pSwS2SplitWrap" style="display:none;align-items:center;gap:9px;cursor:pointer;text-transform:none;font-family:var(--body);font-size:13px;color:var(--text);margin-top:8px">
+                <input type="checkbox" id="pSwS2Split"> Split: the top half of the qualifiers start in the winners bracket, the bottom half in the losers bracket
+              </label>
+              <p class="muted small" id="pSwS2SplitWhy" style="margin:4px 0 0;display:none"></p>
               <p class="muted small" style="margin:8px 0 0">The single top-2 final above is replaced by the bracket while this is on.</p>
             </div>
           </div>
@@ -852,6 +856,20 @@ async function renderHost() {
     const s2third = document.getElementById('pSwS2ThirdWrap');
     const s2type = document.getElementById('pSwS2Type');
     if (s2third) s2third.style.display = (s2type && s2type.value === 'double') ? 'none' : 'flex';
+    // split (decision 86): double elimination only; the seeds then cannot pick their opponents
+    const splitWrap = document.getElementById('pSwS2SplitWrap');
+    const splitCk = document.getElementById('pSwS2Split');
+    const btSel = document.getElementById('cBracket');
+    const splitOn = !!(btSel && btSel.value === 'swiss' && s2type && s2type.value === 'double' && splitCk && splitCk.checked && st2 && st2.checked);
+    if (splitWrap) splitWrap.style.display = (s2type && s2type.value === 'double') ? 'flex' : 'none';
+    const splitWhy = document.getElementById('pSwS2SplitWhy');
+    if (splitWhy) {
+      splitWhy.style.display = splitOn ? '' : 'none';
+      splitWhy.textContent = splitOn ? 'Like Challonge\u2019s "Split participants": with ' + (parseInt((document.getElementById('pSwS2Cut') || {}).value, 10) || 8) + ' through, '
+        + swissSplitText(parseInt((document.getElementById('pSwS2Cut') || {}).value, 10) || 8) + '. The teams through can be everyone: the Swiss then only seeds the playoffs. Nobody chooses their opponent.' : '';
+    }
+    const pickCk0 = document.getElementById('pPickPhase');
+    if (pickCk0) { if (splitOn && pickCk0.checked) { pickCk0.checked = false; } pickCk0.disabled = splitOn; }
     // a plain top-2 final and a playoff bracket are two answers to the same question
     const finalRow = document.getElementById('pSwFinal');
     if (finalRow) finalRow.disabled = !!(st2 && st2.checked);
@@ -888,7 +906,7 @@ async function renderHost() {
       if (box) box.style.display = e.checked ? '' : 'none';
     });
   });
-  ['pSwCuts', 'pSwStage2', 'pSwWinCut', 'pSwLossCut', 'pPickMode', 'pPickPhase', 'pSwS2Type'].forEach(id => {
+  ['pSwCuts', 'pSwStage2', 'pSwWinCut', 'pSwLossCut', 'pPickMode', 'pPickPhase', 'pSwS2Type', 'pSwS2Split', 'pSwS2Cut'].forEach(id => {
     const e = document.getElementById(id);
     if (e) { e.addEventListener('change', syncSwissExtras); e.addEventListener('input', syncSwissExtras); }
   });
@@ -1190,7 +1208,7 @@ async function renderHost() {
       setc('pSwCuts', pl.winCut || pl.lossCut); setv('pSwWinCut', pl.winCut || 3); setv('pSwLossCut', pl.lossCut || 3);
       setv('pSwDecBo', pl.decidingBo || 0);
       setc('pSwStage2', pl.stage2); setv('pSwS2Cut', pl.s2CutTo || 8); setv('pSwS2Type', pl.s2Type || 'single');
-      setv('pSwS2Bo', pl.s2Bo || 3); setv('pSwS2Final', pl.s2Final || 5); setc('pSwS2Third', pl.s2Third);
+      setv('pSwS2Bo', pl.s2Bo || 3); setv('pSwS2Final', pl.s2Final || 5); setc('pSwS2Third', pl.s2Third); setc('pSwS2Split', pl.s2Split);
       syncSwissExtras();
     }
     if (t.competition === 'ffa' && t.ffa) {
@@ -1275,6 +1293,7 @@ async function renderHost() {
         plan.stage2 = 1; plan.s2CutTo = pv('pSwS2Cut'); plan.s2Type = document.getElementById('pSwS2Type').value;
         plan.s2Bo = pv('pSwS2Bo'); plan.s2Final = pv('pSwS2Final'); plan.s2Gf = pv('pSwS2Final');
         plan.s2Third = (plan.s2Type !== 'double' && ck('pSwS2Third')) ? 1 : 0;
+        plan.s2Split = (plan.s2Type === 'double' && ck('pSwS2Split')) ? 1 : 0;
       }
     }
     if ((bt === 'single' || bt === 'double') && (document.getElementById('pElimPo') || {}).checked) {

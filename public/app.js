@@ -464,7 +464,7 @@ function roundLabelCore(m) {
   // the qualifying bracket before playoffs (decision 84)
   if (m.bracket === 'qw') return 'QUALIFYING ' + (T.bracketType === 'double' ? 'WB ' : '') + 'ROUND ' + m.round;
   if (m.bracket === 'ql') return 'QUALIFYING LB ROUND ' + m.round;
-  if (m.bracket === 'gf') return T.bracketType === 'swiss' ? 'FINAL' : 'GRAND FINAL';
+  if (m.bracket === 'gf') return (T.bracketType === 'swiss' && !(T.stage2 && T.stage2.type === 'double')) ? 'FINAL' : 'GRAND FINAL';
   if (m.bracket === '3p') return '3RD PLACE MATCH';
   if (m.bracket === 'sw') return 'ROUND ' + m.round;
   if (m.bracket === 'dc') return 'DECIDER' + (m.round > 1 ? ' ' + m.round : '');
@@ -1276,7 +1276,7 @@ function typeLine(t) {
   const bt = { single: 'single elim', double: 'double elim', swiss: 'swiss' }[t.bracketType];
   const ep = elimPlanT(t);
   const swissTail = (t.bracketType === 'swiss' && stageTwoOn(t))
-    ? ' \u2192 ' + (t.stage2.type === 'double' ? 'double' : 'single') + '-elim playoffs'
+    ? ' \u2192 ' + (t.stage2.type === 'double' ? (t.stage2.split ? 'split double' : 'double') : 'single') + '-elim playoffs'
     : ep ? ' \u2192 top ' + ep.cut + ' ' + ep.type + '-elim playoffs' : '';
   const form = t.teamSize === 1 ? '1v1' : t.teamSize + 'v' + t.teamSize + ' · ' + (t.formation === 'draft' ? 'captains draft' : t.formation === 'open' ? 'open teams' : 'premade');
   // A tournament created from a named preset says so: it is the format's identity, and only a
@@ -1377,6 +1377,26 @@ function swissStageTwoPlanned(t) {
   return !!src.stage2;
 }
 function stageTwoLive(t) { const s = stageTwoCfgOf(t); return !!(s && s.built); }
+// Swiss into double elimination playoffs with the field split (decision 86): the top half of the
+// playoff seeds start in the winners bracket, the bottom half in the losers bracket. Running (the
+// stage record) or planned (the plan, before the start).
+function swissSplitOn(t) {
+  const tt = (t || T) || {};
+  if (tt.bracketType !== 'swiss') return false;
+  const s = stageTwoCfgOf(tt);
+  if (s) return !!s.split;
+  const p = tt.plan || {};
+  return !!(p.stage2 && p.s2Type === 'double' && p.s2Split);
+}
+// "the top 4 of the Swiss standings start in the winners bracket, places 5-8 in the losers
+// bracket" for a playoff of n (by standing: the boxes on the bracket show the entry seeds)
+function swissSplitText(n) {
+  const k = Math.max(4, parseInt(n, 10) || 4);
+  let size = 4;
+  while (size < k) size *= 2;
+  const half = size / 2;
+  return 'the top ' + half + ' of the Swiss standings start in the winners bracket, ' + (k === half + 1 ? 'place ' + k : 'places ' + (half + 1) + '-' + k) + ' in the losers bracket';
+}
 
 // ---- a qualifying bracket, then playoffs (decision 84) ----
 // Single or double elimination played down to the last N ('qw' / 'ql' matches), then those N start
@@ -1653,7 +1673,8 @@ function planSummary(t) {
   }
   if (p.stage2) {
     parts.push('top ' + (p.s2CutTo || 8) + ' go to a ' + (p.s2Type === 'double' ? 'double' : 'single') + '-elimination playoff bracket'
-      + (p.s2Type !== 'double' && thirdPlaceOn(t) ? ' with a 3rd place match' : ''));
+      + (p.s2Type !== 'double' && thirdPlaceOn(t) ? ' with a 3rd place match' : '')
+      + (swissSplitOn(t) ? ' (' + swissSplitText(p.s2CutTo || 8) + ')' : ''));
   } else if (p.final) {
     parts.push('Bo' + p.finalBo + ' final between the top 2');
   } else if (!cutTxt) {

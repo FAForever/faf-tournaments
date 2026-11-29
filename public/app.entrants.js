@@ -2249,7 +2249,7 @@ function openStartConfig() {
     </div>` : ''}
     ${s2On ? `<div class="infocell" style="margin:0 0 12px">
       <div class="mono small muted">SECOND STAGE</div>
-      <div>Top ${s2Cut} go through to a ${sp.s2Type === 'double' ? 'double' : 'single'}-elimination playoff bracket${sp.s2Type !== 'double' && sp.s2Third ? ' with a 3rd place match' : ''}</div>
+      <div>${s2Cut === n ? 'All ' + n : 'Top ' + s2Cut} go through to a ${sp.s2Type === 'double' ? 'double' : 'single'}-elimination playoff bracket${sp.s2Type !== 'double' && sp.s2Third ? ' with a 3rd place match' : ''}${swissSplitOn(T) ? ': ' + esc(swissSplitText(s2Cut)) : ''}</div>
       <div class="muted small" style="margin-top:4px">Built automatically in this same tournament when the Swiss stage ends.</div>
     </div>` : ''}
     <div id="swRoundsWrap" style="display:${cutsOn ? 'none' : ''}">
@@ -2300,6 +2300,7 @@ function openStartConfig() {
           cfg.stage2 = 1; cfg.s2CutTo = s2Cut; cfg.s2Type = sp.s2Type || 'single';
           cfg.s2Bo = parseInt(sp.s2Bo, 10) || 3; cfg.s2Final = parseInt(sp.s2Final, 10) || 5; cfg.s2Gf = parseInt(sp.s2Gf, 10) || 5;
           cfg.s2Third = sp.s2Third ? 1 : 0;
+          cfg.s2Split = swissSplitOn(T) ? 1 : 0;
         }
         start(cfg);
       };
