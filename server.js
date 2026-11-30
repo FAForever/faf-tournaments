@@ -710,8 +710,9 @@ function divisionName(t, d) {
 function divisionsAllowed(competition, bracketType) {
   return competition === 'team' && (bracketType === 'single' || bracketType === 'double' || bracketType === 'swiss');
 }
-// A Swiss with divisions has no playoffs after it: each division ends in its own final.
-const SWISS_DIVS_NO_PLAYOFFS = 'Divisions and playoffs after the Swiss do not go together: every division plays its own Swiss and final. Turn the playoffs off, or play one bracket.';
+// A Swiss with divisions and playoffs after it (decision 87): every division plays its own playoffs,
+// seeded from its own table, so nobody picks an opponent in them.
+const SWISS_DIVS_NO_PICKS = 'With divisions every division plays its own playoffs, seeded from its own Swiss table, so the seeds cannot choose their playoff opponents: turn the opponent pick off, or play one Swiss.';
 // Why the bottom half of the playoffs cannot start in the losers bracket (decision 86), or null.
 function swissSplitProblem(ex, pickOn) {
   if (!ex || !ex.stage2 || !ex.s2Split) return null;
@@ -720,6 +721,11 @@ function swissSplitProblem(ex, pickOn) {
   return null;
 }
 function divisionTeams(t, d) { return (t.teams || []).filter(x => (x.division || 0) === d); }
+// "King", "King and Prince", "King, Prince and Duke"
+function divisionListOf(t, ds) {
+  const names = ds.map(d => divisionName(t, d));
+  return names.length > 1 ? names.slice(0, -1).join(', ') + ' and ' + names[names.length - 1] : names.join('');
+}
 // The tournament's champion: with divisions, the top division's.
 function tournamentChampion(t) { return divisionsOn(t) ? divisionChampion(t, 1) : (t.championTeamId || null); }
 // Every team in a division, and every division big enough for its bracket. Null when it can start.
@@ -1311,17 +1317,38 @@ function applyPlayoffPick(t, pick, minutes) {
   }
 }
 // For the client: where the playoffs of a Swiss stage stand, and what can still be done to them.
+// With divisions (decision 87) every division's own under `divs`, and the line itself says whether
+// any division's playoffs are made, built or locked, and whether every division's Swiss is done.
 function playoffStatus(t) {
   if (!t || t.bracketType !== 'swiss' || !stageTwoCfg(t)) return null;
-  const made = playoffsMade(t);
+  const scopes = playoffScopes(t);
+  if (scopes.length === 1) return Object.assign({ pick: playoffPickSetting(t) }, playoffStatusOf(t, t));
+  const divs = scopes.map(sc => Object.assign({ division: sc.d }, playoffStatusOf(t, sc.v)));
+  const any = k => (divs.some(x => x[k]) ? 1 : 0);
   return {
-    pick: playoffPickSetting(t),
-    made: made ? 1 : 0,
-    built: t.stage2.built ? 1 : 0,
-    locked: (made && playoffsLocked(t)) ? 1 : 0,
-    swissDone: (t.status === 'running' || t.status === 'finished') && swissStageDone(t) ? 1 : 0,
-    redraws: t.stage2.redraws || 0
+    pick: playoffPickSetting(t), made: any('made'), built: any('built'), locked: any('locked'),
+    swissDone: divs.every(x => x.swissDone) ? 1 : 0, redraws: divs.reduce((a, x) => a + x.redraws, 0), divs
   };
+}
+function playoffStatusOf(t, v) {
+  const made = playoffsMade(v);
+  const s2 = stageTwoCfg(v);
+  return {
+    made: made ? 1 : 0,
+    built: s2.built ? 1 : 0,
+    locked: (made && playoffsLocked(v)) ? 1 : 0,
+    swissDone: (t.status === 'running' || t.status === 'finished') && swissStageDone(v) ? 1 : 0,
+    redraws: s2.redraws || 0
+  };
+}
+// A Swiss with divisions plays one set of playoffs per division (decision 87): what to walk, a view
+// of each division, or the tournament itself.
+function playoffScopes(t) {
+  const n = (t && t.bracketType === 'swiss' && divisionsOn(t)) ? (parseInt(t.divisions, 10) || 0) : 0;
+  if (!n) return [{ d: 0, v: t }];
+  const out = [];
+  for (let d = 1; d <= n; d++) out.push({ d, v: swissDivisionView(t, d) });
+  return out;
 }
 // After an organizer corrects a Swiss result: if the playoffs were already made and the result
 // changed who went through, their seeds or their records, the playoffs are made again from the
@@ -1335,9 +1362,11 @@ function settlePlayoffsAfterCorrection(t, sigBefore) {
   resetPlayoffs(t);
   if (done) swissFinishIfDone(t);
   // The correction itself is already in the log under the organizer's name; this says what followed.
+  // With divisions t is the division's view (decision 87): only its own playoffs move.
+  const dn = t.swissDivision ? divisionName(t, t.swissDivision) + ' ' : '';
   tpush(t, 'System', done
-    ? 'A Swiss result was corrected and it changed who went through or on what record, so the playoffs have been set up again from the corrected standings.'
-    : 'A Swiss result was reopened, so the playoffs have been taken down. They are set up again as soon as the Swiss stage is finished.');
+    ? 'A ' + dn + 'Swiss result was corrected and it changed who went through or on what record, so the ' + dn + 'playoffs have been set up again from the corrected standings.'
+    : 'A ' + dn + 'Swiss result was reopened, so the ' + dn + 'playoffs have been taken down. They are set up again as soon as the ' + dn + 'Swiss stage is finished.');
   return true;
 }
 
@@ -1560,23 +1589,26 @@ function tournamentRanking(t) {
       // Two-stage: the playoff bracket decides the top of the table, the Swiss standings
       // order everyone who did not make the cut. Single-stage swiss is unchanged.
       const s2 = stageTwoCfg(t);
-      if (s2 && s2.built) {
-        const top = eliminationRanking(t);
-        return top.concat(standings.filter(id => top.indexOf(id) < 0));
-      }
       if (divisionsOn(t)) {
         // decision 77: division by division, the top one first; each division's champion heads
-        // its own table (its final, or the top of the table), the rest follow the table
+        // its own table (its final, or the top of the table), the rest follow the table. With
+        // playoffs (decision 87) a division's playoff places come first, then the rest of its table.
         const out = [];
         for (let d = 1; d <= t.divisions; d++) {
+          const own = s2 ? stageTwoCfg(swissDivisionView(t, d)) : null;
           const champ = divisionChampion(t, d);
-          if (champ) out.push(champ);
+          const head = (own && own.built) ? eliminationRankingOf(t, d) : (champ ? [champ] : []);
+          for (const id of head) if (out.indexOf(id) < 0) out.push(id);
           for (const id of standings) {
-            if (id !== champ && ((teamById(t, id) || {}).division || 0) === d) out.push(id);
+            if (out.indexOf(id) < 0 && ((teamById(t, id) || {}).division || 0) === d) out.push(id);
           }
         }
         for (const id of standings) if (out.indexOf(id) < 0) out.push(id);
         return out;
+      }
+      if (s2 && s2.built) {
+        const top = eliminationRanking(t);
+        return top.concat(standings.filter(id => top.indexOf(id) < 0));
       }
       return standings;
     } catch (e) { return []; }
@@ -3810,8 +3842,8 @@ async function handleAPI(req, res, url) {
       if (ffaCfg.cutTo === 1) ffaCfg.cutTo = 2;
       if (ffaCfg.finalSize === 1) ffaCfg.finalSize = 2;
     }
-    // a Swiss with divisions (decision 77) has no playoffs after it
-    if (competition === 'team' && bracketType === 'swiss' && cleanDivisions(b.divisions) >= 2 && plan && plan.stage2) return bad(res, SWISS_DIVS_NO_PLAYOFFS);
+    // a Swiss with divisions (decision 77) and playoffs: every division its own, nobody picks (decision 87)
+    if (competition === 'team' && bracketType === 'swiss' && cleanDivisions(b.divisions) >= 2 && plan && plan.stage2 && b.pickOpponents) return bad(res, SWISS_DIVS_NO_PICKS);
     if (competition === 'team' && bracketType === 'swiss' && plan) {
       const why = swissSplitProblem(plan, !!b.pickOpponents);
       if (why) return bad(res, why);
@@ -6958,22 +6990,36 @@ async function handleAPI(req, res, url) {
       const pick = ['off', 'half', 'unbeaten', 'bottom'].indexOf(b.pick) >= 0 ? b.pick : null;
       if (!pick) return bad(res, 'Choose who picks: nobody, the top half of the seeds, the unbeaten, or the unbeaten from the lowest record');
       if (pick !== 'off' && t.stage2.split) return bad(res, 'The bottom half of the playoffs start in the losers bracket, so the seeds do not choose their opponents');
+      // With divisions every division plays its own playoffs (decision 87): nobody picks, and a redo
+      // can be one division's (`division`).
+      const scopes = playoffScopes(t);
+      const nDiv = scopes.length > 1 ? scopes.length : 0;
+      if (pick !== 'off' && nDiv) return bad(res, SWISS_DIVS_NO_PICKS);
+      const only = (nDiv && b.division !== undefined && b.division !== null && b.division !== '') ? parseInt(b.division, 10) : 0;
+      if (nDiv && b.division !== undefined && b.division !== null && b.division !== '' && !(only >= 1 && only <= nDiv)) return bad(res, 'Which division?');
       const minutes = intIn(b.minutes, 0, 1440, parseInt(t.pickMinutes, 10) || 0);
       // The tiebreak decides the playoff seeds - who picks, in what order, and where they sit - so
       // it is part of the playoff setup. Absent means "leave it as it is". The 3-0s-from-the-3-2s
       // option always seeds by the beaten score, whatever was sent.
       const tiebreak = tiebreakForPick(pick !== 'off', pick,
         b.tiebreak === undefined ? swissTiebreakMode(t) : b.tiebreak);
-      const made = playoffsMade(t);
+      const tbChanged = tiebreak !== swissTiebreakMode(t);
+      // the playoffs this touches: one division's, unless the order within a record changes, which
+      // moves the seeds of every division
+      const targets = (only && !tbChanged) ? scopes.filter(sc => sc.d === only) : scopes;
+      const madeIn = targets.filter(sc => playoffsMade(sc.v));
+      const made = madeIn.length > 0;
       const was = playoffPickSetting(t);
       const redo = !!b.redo && made;
-      if (made && (pick !== was || tiebreak !== swissTiebreakMode(t)) && !redo) {
+      if (made && (pick !== was || tbChanged) && !redo) {
         return bad(res, 'The playoffs are already set up. Redo them to use a different setting.');
       }
-      if (redo && playoffsLocked(t)) {
-        return bad(res, 'A playoff match has already started, so the playoffs can no longer be redone.');
+      const lockedIn = redo ? madeIn.find(sc => playoffsLocked(sc.v)) : null;
+      if (lockedIn) {
+        if (!lockedIn.d) return bad(res, 'A playoff match has already started, so the playoffs can no longer be redone.');
+        const nm = divisionName(t, lockedIn.d);
+        return bad(res, 'A ' + nm + ' playoff match has already started, so ' + (tbChanged ? 'the order within a record can no longer be changed.' : 'the ' + nm + ' playoffs can no longer be redone.'));
       }
-      const tbChanged = tiebreak !== swissTiebreakMode(t);
       t.tiebreak = tiebreak;
       applyPlayoffPick(t, pick, minutes);
       const label = { off: 'seeded from the Swiss standings, no picks',
@@ -6982,17 +7028,23 @@ async function handleAPI(req, res, url) {
         bottom: 'the unbeaten pick from the lowest record that went through, the rest are seeded' }[pick];
       let reset = null;
       if (redo) {
-        reset = resetPlayoffs(t);
-        tlog(t, req, b.admin, 'redid the playoffs (' + label
+        reset = { removed: 0, droppedPools: 0 };
+        for (const sc of madeIn) {
+          const r = resetPlayoffs(sc.v);
+          reset.removed += r.removed;
+          reset.droppedPools += r.droppedPools || 0;
+        }
+        const whose = nDiv ? divisionListOf(t, madeIn.map(sc => sc.d)) + ' ' : '';
+        tlog(t, req, b.admin, 'redid the ' + whose + 'playoffs (' + label
           + (tiebreak === 'beaten' ? '; equal records by the scores of the opponents beaten' : '') + ')'
           + (reset.droppedPools ? ' - ' + reset.droppedPools + ' per-match map pool setting(s) on the old matches were cleared' : ''));
-        swissFinishIfDone(t);
+        for (const sc of madeIn) swissFinishIfDone(sc.v);
       } else {
         tlog(t, req, b.admin, 'set the playoffs to: ' + label
           + (pick !== 'off' ? (minutes ? ' (' + minutes + ' min per pick)' : ' (no time limit)') : '')
           + (tbChanged ? '; equal records now ordered by ' + (tiebreak === 'beaten' ? 'the scores of the opponents beaten' : 'game difference') : ''));
         // Nothing made although the Swiss is over (it could not be built at the time): make it now.
-        if (!made && swissStageDone(t)) swissFinishIfDone(t);
+        for (const sc of scopes) if (!playoffsMade(sc.v) && swissStageDone(sc.v)) swissFinishIfDone(sc.v);
       }
       saveDB();
       return json(res, 200, { ok: true, redone: redo ? 1 : 0, playoffs: playoffStatus(t),
@@ -7098,7 +7150,6 @@ async function handleAPI(req, res, url) {
       if (t.status !== 'drafted') return bad(res, 'Split into divisions after forming teams and before starting the bracket');
       if (!divisionsAllowed(t.competition, t.bracketType)) return bad(res, 'Divisions are for team brackets: single or double elimination, or a Swiss');
       const n = intIn(b.divisions, 1, 4, 2);
-      if (n > 1 && t.bracketType === 'swiss' && t.plan && t.plan.stage2) return bad(res, SWISS_DIVS_NO_PLAYOFFS);
       if (n === 1) {
         for (const tm of t.teams) tm.division = 0;
         t.divisions = 0;
@@ -7577,16 +7628,17 @@ async function handleAPI(req, res, url) {
           return bad(res, 'The divisions came out of the draft. Reopen signups to change them.');
         }
       }
-      // A Swiss can have divisions (decision 77), but then no playoffs after it.
+      // A Swiss can have divisions (decision 77), and playoffs for every division (decision 87).
       {
         const compAfter = b.competition !== undefined ? (b.competition === 'ffa' ? 'ffa' : 'team') : t.competition;
         const divsAfter = (!divsOk || undoDivs) ? 0 : (wantDivs !== null ? wantDivs : haveDivs);
         const pbIn = b.plan || {};
         const s2After = pbIn.stage2 !== undefined ? !!pbIn.stage2 : !!(t.plan && t.plan.stage2);
-        if (compAfter === 'team' && newBt === 'swiss' && divsAfter >= 2 && s2After) return bad(res, SWISS_DIVS_NO_PLAYOFFS);
-        // the bottom half starting in the losers bracket (decision 86)
         if (compAfter === 'team' && newBt === 'swiss') {
           const pickAfter = b.pickOpponents !== undefined ? !!b.pickOpponents : !!t.pickOpponents;
+          // every division's playoffs are seeded from its own table: nobody picks (decision 87)
+          if (divsAfter >= 2 && s2After && pickAfter) return bad(res, SWISS_DIVS_NO_PICKS);
+          // the bottom half starting in the losers bracket (decision 86)
           const why = swissSplitProblem(cleanSwissExtras(pbIn, (t.plan && typeof t.plan === 'object') ? t.plan : {}), pickAfter);
           if (why) return bad(res, why);
         }
@@ -8817,8 +8869,16 @@ async function handleAPI(req, res, url) {
           if (divs) {
             const err = divisionStartCheck(t, divs, 2);
             if (err) return bad(res, err);
-            if (ex.stage2) return bad(res, SWISS_DIVS_NO_PLAYOFFS);
+            if (ex.stage2) {
+              // every division plays its own playoffs (decision 87): its own top N, seeded from its own table
+              if (t.pickOpponents) return bad(res, SWISS_DIVS_NO_PICKS);
+              const cut = parseInt(ex.s2CutTo, 10) || 0;
+              const short = divSizes.findIndex(k => k < cut);
+              if (short >= 0) return bad(res, 'The playoffs take ' + cut + ' teams from every division, but ' + divisionName(t, short + 1) + ' has only ' + divSizes[short] + '. Lower the number on the Format panel.');
+            }
           }
+          // everyone may go through: the Swiss then only seeds the playoffs (decision 86)
+          if (!divs && ex.stage2 && (parseInt(ex.s2CutTo, 10) || 0) > n) return bad(res, 'The playoffs take ' + ex.s2CutTo + ' teams, but only ' + n + ' are in. Lower the number on the Format panel.');
           const smallest = divs ? Math.min.apply(null, divSizes) : n;
           const defR = Math.max(1, log2i(nextPow2(divs ? Math.max.apply(null, divSizes) : n)));
           // With record cuts the round count is derived, not chosen: the longest a team can
@@ -8859,12 +8919,9 @@ async function handleAPI(req, res, url) {
           // the draw is random but can still be reproduced exactly when someone asks how a round
           // came out the way it did.
           t.cfg.drawSeed = t.cfg.drawSeed || (t.id + '-' + uid(8));
-          t.stage2 = buildStageTwo(Object.assign({}, ex, { pickPhase: t.pickOpponents ? 1 : 0, pickMode: t.pickMode }), c);
-          if (t.stage2) {
-            // everyone may go through: the Swiss then only seeds the playoffs (decision 86)
-            if (t.stage2.cutTo > n) return bad(res, 'The playoffs take ' + t.stage2.cutTo + ' teams, but only ' + n + ' are in. Lower the number on the Format panel.');
-            t.cfg.final = 0;   // the playoff bracket replaces the single swiss final
-          }
+          // with divisions the playoffs of a division have no 3rd place match, like a division's bracket
+          t.stage2 = buildStageTwo(Object.assign({}, ex, { pickPhase: t.pickOpponents ? 1 : 0, pickMode: t.pickMode }, divs ? { s2Third: 0 } : {}), c);
+          if (t.stage2) t.cfg.final = 0;   // the playoff bracket replaces the single swiss final
           if (divs) {
             // every division plays seeds 1..n, and draws its own round 1 by seed
             numberDivisionSeeds(t, divs);
@@ -8884,7 +8941,8 @@ async function handleAPI(req, res, url) {
         } else if (divisionsOn(t) && t.competition === 'team' && t.bracketType === 'swiss') {
           tpush(t, 'System', 'Round 1 is drawn in every division: ' + Array.from({ length: t.divisions }, (x, i) =>
             divisionName(t, i + 1) + ' (' + divisionTeams(t, i + 1).length + ' teams)').join(', ') + '. Each division plays its own '
-            + (t.cfg && t.cfg.final ? 'Swiss and its own final.' : 'Swiss, and the top of its table is its champion.'));
+            + (t.stage2 ? 'Swiss, then its own playoffs for the top ' + t.stage2.cutTo + ' of its table.'
+              : t.cfg && t.cfg.final ? 'Swiss and its own final.' : 'Swiss, and the top of its table is its champion.'));
         }
         saveDB();
         return json(res, 200, { ok: true });
@@ -9733,6 +9791,8 @@ async function handleAPI(req, res, url) {
       // A corrected Swiss result can change who reached the playoffs. Remember what the playoffs
       // were made from, so they can be made again if it moved (settlePlayoffsAfterCorrection).
       let playoffsFrom = null;
+      // whose playoffs a correction can move: with divisions the match's own division's (decision 87)
+      let playoffsAt = t;
       if (m.status === 'done') {
         if (!admin) return bad(res, 'Already reported — only the organizer can correct it');
         if (m.bracket === 'sw') {
@@ -9748,11 +9808,13 @@ async function handleAPI(req, res, url) {
           if (t.matches.some(x => x.bracket === 'dc' && (x.division || 0) === (m.division || 0) && swissMatchStarted(x))) {
             return bad(res, 'The deciders for the final have already started, so the Swiss results can no longer be corrected');
           }
-          if (playoffsMade(t)) {
+          const pv = (divisionsOn(t) && m.division) ? swissDivisionView(t, m.division) : t;
+          if (playoffsMade(pv)) {
             // Once the playoffs are being played the Swiss stage is history, the same rule as for
             // a Swiss round with later rounds played on top of it.
-            if (playoffsLocked(t)) return bad(res, 'The playoffs have already started, so Swiss results can no longer be corrected');
-            playoffsFrom = playoffSig(t);
+            if (playoffsLocked(pv)) return bad(res, 'The playoffs have already started, so Swiss results can no longer be corrected');
+            playoffsFrom = playoffSig(pv);
+            playoffsAt = pv;
           }
           m.status = 'ready'; m.winner = null; m.loser = null;
         } else if (m.bracket === 'dc') {
@@ -9794,7 +9856,7 @@ async function handleAPI(req, res, url) {
         const fs1 = ffId === m.team1 ? -1 : maxW, fs2 = ffId === m.team1 ? maxW : -1;
         tlog(t, req, b.token, tTeamName(t, ffId) + ' forfeited vs ' + tTeamName(t, winId) + ' \u2014 win awarded to ' + tTeamName(t, winId) + (m.status === 'done' ? ' (correction)' : ''));
         finalizeMatch(t, m, fs1, fs2, winId);
-        settlePlayoffsAfterCorrection(t, playoffsFrom);
+        settlePlayoffsAfterCorrection(playoffsAt, playoffsFrom);
         saveDB();
         return json(res, 200, { ok: true });
       }
@@ -9845,7 +9907,7 @@ async function handleAPI(req, res, url) {
         if (m.bracket === 'sw' || m.bracket === 'dc') swissFinishIfDone(t);
         PRED.stampLocks(t, PRED_CTX);
       }
-      settlePlayoffsAfterCorrection(t, playoffsFrom);
+      settlePlayoffsAfterCorrection(playoffsAt, playoffsFrom);
       saveDB();
       return json(res, 200, { ok: true });
     }

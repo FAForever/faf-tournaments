@@ -2115,27 +2115,7 @@ function drawBracket(el, division) {
     // Two-stage: the playoff bracket sits above the Swiss stage that produced it, so the
     // live action is at the top and the Swiss rounds read as history below it.
     if (stageTwoLive()) {
-      const hdr = document.createElement('div');
-      hdr.className = 'division-header';
-      hdr.innerHTML = '<h2 style="margin:0 0 10px">Playoffs <span class="h2-strong">'
-        + esc(String(T.stage2.cutTo)) + '-team ' + (T.stage2.type === 'double' ? 'double' : 'single') + ' elimination</span></h2>'
-        + '<p class="muted small" style="margin:0 0 12px">' + playoffOriginHTML() + '</p>'
-        + playoffActionsHTML(true)
-        + (T.stage2.type === 'double' ? '' : thirdPlaceToolsHTML());
-      el.appendChild(hdr);
-      wirePlayoffActions(hdr);
-      wireThirdPlaceTools(hdr);
-      if (T.stage2.type === 'double') {
-        const gf = T.matches.find(m => m.bracket === 'gf');
-        bracketColumns(el, 'wb', 'Winners bracket', gf, 0);
-        bracketColumns(el, 'lb', 'Losers bracket', null, 0);
-      } else {
-        bracketColumns(el, 'wb', '');
-      }
-      const sep = document.createElement('div');
-      sep.className = 'division-header';
-      sep.innerHTML = '<h2 style="margin:22px 0 10px">Swiss stage</h2>';
-      el.appendChild(sep);
+      drawSwissPlayoffs(el, 0);
       drawSwissGrid(el);
       drawSwissRounds(el);
       alignBracketSections(el);
@@ -2255,8 +2235,40 @@ function elimPlayoffPreview(ep) {
   return sec;
 }
 
+// The playoffs of a Swiss on top of its Bracket tab, and the line that starts the Swiss stage under
+// them. With divisions (decision 87) one division's, with T narrowed to it (withDivisionT): its name
+// on both, its team count and champion under the first.
+function drawSwissPlayoffs(el, division) {
+  const nm = division ? esc(divisionNameOf(division)) + ' ' : '';
+  const champ = division ? T.championTeamId : null;
+  const hdr = document.createElement('div');
+  hdr.className = 'division-header';
+  hdr.innerHTML = '<h2 style="margin:0 0 ' + (division ? '4px' : '10px') + '">' + (division ? nm + 'playoffs' : 'Playoffs') + ' <span class="h2-strong">'
+    + esc(String(T.stage2.cutTo)) + '-team ' + (T.stage2.type === 'double' ? 'double' : 'single') + ' elimination</span></h2>'
+    + (division ? '<p class="muted small" style="margin:0 0 6px">' + (T.teams || []).length + ' teams'
+      + (champ ? ' \u00b7 champion: <strong>' + esc(teamName(champ)) + '</strong>' : '') + '</p>' : '')
+    + '<p class="muted small" style="margin:0 0 12px">' + playoffOriginHTML() + '</p>'
+    + playoffActionsHTML(true)
+    + (T.stage2.type === 'double' || division ? '' : thirdPlaceToolsHTML());
+  el.appendChild(hdr);
+  wirePlayoffActions(hdr);
+  wireThirdPlaceTools(hdr);
+  if (T.stage2.type === 'double') {
+    const gf = T.matches.find(m => m.bracket === 'gf');
+    bracketColumns(el, 'wb', 'Winners bracket', gf, division);
+    bracketColumns(el, 'lb', 'Losers bracket', null, division);
+  } else {
+    bracketColumns(el, 'wb', '', null, division);
+  }
+  const sep = document.createElement('div');
+  sep.className = 'division-header';
+  sep.innerHTML = '<h2 style="margin:22px 0 10px">' + (division ? nm + 'Swiss stage' : 'Swiss stage') + '</h2>';
+  el.appendChild(sep);
+}
+
 // One division of a Swiss (decision 77): its own overview, rounds and final, drawn by the same code
-// as a Swiss without divisions, handed the division's share of the tournament (withDivisionT).
+// as a Swiss without divisions, handed the division's share of the tournament (withDivisionT). Its
+// own playoffs on top once they exist (decision 87).
 function drawSwissDivision(el, d) {
   const champ = divisionChampionOf(d);
   const hdr = document.createElement('div');
@@ -2264,14 +2276,21 @@ function drawSwissDivision(el, d) {
   hdr.innerHTML = '<h2 style="margin:0 0 4px">' + esc(divisionNameOf(d)) + ' <span class="h2-strong">rounds</span></h2>'
     + '<p class="muted small" style="margin:0 0 12px">' + divisionTeamsOf(d).length + ' teams'
     + (champ ? ' \u00b7 champion: <strong>' + esc(teamName(champ)) + '</strong>' : '') + '</p>';
-  el.appendChild(hdr);
   // its own box, so its final (put on top of the rounds) stays under this header
   const body = document.createElement('div');
-  el.appendChild(body);
+  let live = false;
   withDivisionT(d, () => {
+    live = stageTwoLive();
+    if (live) drawSwissPlayoffs(el, d);
+    else el.appendChild(hdr);
+    el.appendChild(body);
     drawSwissGrid(body);
     drawSwissRounds(body);
   });
+  if (live) {
+    alignBracketSections(el);
+    for (const f of connectorRedraws) f();
+  }
 }
 
 // ---- preview (before the bracket is generated) ----
@@ -2328,8 +2347,10 @@ function divisionPreviewNote(division) {
   const what = 'The ' + nm + (swiss ? ' division' : ' bracket');
   if (!n) bits.push(T.formation === 'draft' ? what + ' fills in once its teams are drafted.' : what + ' fills in once the teams are split into divisions.');
   else bits.push(n + ' team' + (n === 1 ? '' : 's') + ', seeded 1-' + n + ' within the division.');
-  // a Swiss division plays the same rounds as the others, its own Swiss and its own final
-  if (swiss) bits.push('It plays its own Swiss: its own rounds, table and ' + ((T.plan && T.plan.final === 0) ? 'champion.' : 'final.'));
+  // a Swiss division plays the same rounds as the others, its own Swiss and its own final, or its
+  // own playoffs (decision 87)
+  if (swiss && T.plan && T.plan.stage2) bits.push('It plays its own Swiss, its own rounds and table, then its own playoffs for the top ' + (parseInt(T.plan.s2CutTo, 10) || 8) + ' of its table.');
+  else if (swiss) bits.push('It plays its own Swiss: its own rounds, table and ' + ((T.plan && T.plan.final === 0) ? 'champion.' : 'final.'));
   else if (off) bits.push('It has fewer rounds than the biggest division and plays its round lengths counted back from the final: its final is the final, its semi-finals the semi-finals.');
   return bits.join(' ');
 }
@@ -2986,22 +3007,35 @@ function playoffLastPick() {
 }
 function playoffActionsHTML(onBracket) {
   const P = T.playoffs;
-  if (!P || !P.made || P.locked || !viewerIsOrganizer()) return '';
+  if (!P || !viewerIsOrganizer()) return '';
+  if (P.divs) {
+    // the Playoffs panel with divisions (decision 87): a redo for every division whose playoffs can still be redone
+    const can = P.divs.filter(Q => Q.made && !Q.locked);
+    return can.length ? '<div class="playoff-actions">' + can.map(Q => '<button class="btn ghost small" data-poredo="1" data-podiv="' + Q.division + '">Redo the '
+      + esc(divisionNameOf(Q.division)) + ' playoffs</button>').join('') + '</div>' : '';
+  }
+  if (!P.made || P.locked) return '';
   // While the picks are still open the pick panel has its own undo button.
   const undo = P.built && playoffLastPick();
+  // one division's (decision 87), on its own tab
+  const div = P.division || 0;
   return `<div class="playoff-actions">
     ${undo ? '<button class="btn ghost small" data-poundo="1">Undo the last pick</button>' : ''}
-    <button class="btn ghost small" data-poredo="1">Redo the playoffs</button>
-    ${onBracket ? '<span class="muted small">Organizers only, until the first playoff match starts. Who picks is set under <a href="#" data-adminjump="format" data-adminfocus="playoffPanel">Admin tab \u2192 Format</a>.</span>' : ''}
+    <button class="btn ghost small" data-poredo="1"${div ? ' data-podiv="' + div + '"' : ''}>Redo the ${div ? esc(divisionNameOf(div)) + ' ' : ''}playoffs</button>
+    ${onBracket ? '<span class="muted small">Organizers only, until the first playoff match starts. ' + (div ? 'The playoff setup is' : 'Who picks is set') + ' under <a href="#" data-adminjump="format" data-adminfocus="playoffPanel">Admin tab \u2192 Format</a>.</span>' : ''}
   </div>`;
 }
-async function playoffRedo(pick, minutes, tiebreak) {
+async function playoffRedo(pick, minutes, tiebreak, division) {
+  // one division's playoffs (decision 87), or the tournament's
+  const dn = division ? divisionNameOf(division) + ' ' : '';
   const what = pick === 'off'
-    ? 'The playoff bracket is taken down and seeded again from the Swiss standings.'
+    ? 'The ' + dn + 'playoff bracket is taken down and seeded again from the ' + dn + 'Swiss standings.'
     : 'The picks start again from the first picker' + (pick === 'unbeaten' ? ', and whoever nobody picks is drawn again.' : '.');
-  if (!confirm('Redo the playoffs?\n\n' + what + '\n\nOnly possible while no playoff match has started.')) return false;
+  if (!confirm('Redo the ' + dn + 'playoffs?\n\n' + what + '\n\nOnly possible while no playoff match has started.')) return false;
   try {
-    const r = await api('/api/t/' + T.id + '/playoff_setup', { pick, minutes, tiebreak, redo: 1, admin: adminToken() });
+    const body = { pick, minutes, tiebreak, redo: 1, admin: adminToken() };
+    if (division) body.division = division;
+    const r = await api('/api/t/' + T.id + '/playoff_setup', body);
     toast('Playoffs set up again' + (r.droppedPools ? ' (' + r.droppedPools + ' per-match map pool setting' + (r.droppedPools === 1 ? '' : 's') + ' cleared)' : ''));
     await refresh();
     return true;
@@ -3015,7 +3049,7 @@ function wirePlayoffActions(root) {
     try { await api('/api/t/' + T.id + '/undo_pick_opponent', { admin: adminToken() }); toast('Pick undone'); await refresh(); }
     catch (e) { toast(e.message, true); }
   });
-  root.querySelectorAll('[data-poredo]').forEach(b => b.onclick = () => playoffRedo(P.pick, T.pickMinutes || 0));
+  root.querySelectorAll('[data-poredo]').forEach(b => b.onclick = () => playoffRedo(P.pick, T.pickMinutes || 0, undefined, parseInt(b.dataset.podiv, 10) || 0));
 }
 // How the playoff matchups came about, for the line above the bracket. Everyone can read this.
 function playoffOriginHTML() {
@@ -3038,23 +3072,32 @@ function playoffSetupPanelHTML() {
   const P = T.playoffs;
   if (!P || T.status !== 'running') return '';
   let state;
-  if (P.locked) state = 'A playoff match has started, so the playoff setup is final.';
+  if (P.divs) {
+    // every division its own playoffs (decision 87): where each one stands
+    state = P.divs.map(Q => divisionNameOf(Q.division) + ': ' + (Q.locked ? 'a playoff match has started, so its playoffs are final.'
+      : !Q.made ? 'its Swiss stage is still being played. When it ends, its playoffs are set up the way chosen here.'
+      : 'its playoff bracket is set up, and can be redone until its first playoff match starts.')).join(' ');
+  } else if (P.locked) state = 'A playoff match has started, so the playoff setup is final.';
   else if (!P.made) state = 'The Swiss stage is still being played. When it ends, the playoffs are set up the way chosen here, and this can be changed at any time until then.';
   else if (!P.built) state = 'The players are choosing their playoff opponents right now (see the Bracket tab). The clock can still be changed, and the playoffs can be redone with a different setting.';
   else state = 'The playoff bracket is set up. Until the first playoff match starts - a result, a score, or a single map or faction ban - the last pick can be undone or the playoffs redone.';
   const opt = v => `<option value="${v}"${P.pick === v ? ' selected' : ''}>${esc(playoffPickText(v))}</option>`;
-  // split (decision 86): nobody picks, so the only choice is the order within a record
+  // split (decision 86), or divisions (decision 87): nobody picks, so the only choice is the order within a record
   const split = !!(T.stage2 && T.stage2.split);
+  const nopick = split || !!P.divs;
+  // with divisions it is final once any division's playoffs have started, since it orders every
+  // division's table; a division whose playoffs have not started can still be redone
+  const final = P.divs ? P.divs.some(Q => Q.locked) : P.locked;
   return `<div class="panel section" id="playoffPanel"><h2>Playoffs</h2>
     <p class="muted small" style="margin:6px 0 10px">${esc(state)}</p>
-    ${P.locked
-      ? `<div class="infocell"><div class="mono small muted">SET UP AS</div><div>${esc(playoffPickText(P.pick))}</div><div class="muted small">${esc(swissTiebreakText(T.tiebreak))}</div></div>`
+    ${final
+      ? `<div class="infocell"><div class="mono small muted">SET UP AS</div><div>${esc(playoffPickText(P.pick))}</div><div class="muted small">${esc(swissTiebreakText(T.tiebreak))}</div></div>${P.divs ? playoffActionsHTML(false) : ''}`
       : `<label>When the Swiss stage ends</label>
-    <select id="po_pick">${opt('off')}${split ? '' : opt('half') + opt('unbeaten') + opt('bottom')}</select>
+    <select id="po_pick">${opt('off')}${nopick ? '' : opt('half') + opt('unbeaten') + opt('bottom')}</select>
     <div id="po_help" class="muted small" style="margin:6px 0 0"></div>
     <label>Order within the same record</label>
     <select id="po_tb"><option value="gd"${T.tiebreak !== 'beaten' ? ' selected' : ''}>Game difference</option><option value="beaten"${T.tiebreak === 'beaten' ? ' selected' : ''}>Sum of the scores of the opponents beaten, then random</option></select>
-    <div class="muted small" style="margin:6px 0 0">${split ? 'Decides who goes through and the playoff seeds, and so who starts in which bracket.' : 'Decides who goes through, the playoff seeds and so who picks and in what order.'}</div>
+    <div class="muted small" style="margin:6px 0 0">${P.divs ? 'Decides who goes through in every division and the playoff seeds' + (split ? ', and so who starts in which bracket.' : '.') : split ? 'Decides who goes through and the playoff seeds, and so who starts in which bracket.' : 'Decides who goes through, the playoff seeds and so who picks and in what order.'}</div>
     <div id="po_minsRow" class="row" style="gap:10px;align-items:flex-end;margin-top:8px">
       <div style="width:170px"><div class="muted small">Time limit per pick</div><input type="number" id="po_mins" min="0" max="1440" value="${T.pickMinutes || 0}"></div>
       <div class="muted small" style="flex:1;padding-bottom:8px">Minutes. 0 means no limit. A pick that runs out of time gets the standard bracket matchup.</div>
@@ -3099,7 +3142,9 @@ function wirePlayoffSetup() {
   wirePlayoffThird();
   const P = T.playoffs;
   const sel = document.getElementById('po_pick');
-  if (!P || !sel) return;
+  if (!P) return;
+  // set up for good: with divisions a division's playoffs may still be redone (decision 87)
+  if (!sel) { wirePlayoffActions(document.getElementById('playoffPanel')); return; }
   const mins = document.getElementById('po_mins');
   const save = document.getElementById('po_save');
   const help = document.getElementById('po_help');
@@ -3126,6 +3171,7 @@ function wirePlayoffSetup() {
         : T.stage2 && T.stage2.split
           ? 'Split: ' + swissSplitText(cut) + '; in each bracket the best meets the lowest. Nobody picks.'
           : 'Standard seeding: the best Swiss record meets the lowest qualifier, and so on.';
+    if (P.divs && v === 'off') h = 'Every division on its own, from its own table. ' + h;
     if (v !== 'off' && !full) h += ' Picking needs a playoff of 4, 8, 16 or 32 players; with ' + cut + ' it is seeded instead.';
     help.textContent = h;
     save.textContent = (P.made && changed()) ? 'Redo the playoffs with this setting' : 'Save';

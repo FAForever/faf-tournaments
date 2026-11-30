@@ -76,7 +76,8 @@ function predCascade(positions, picks) {
 function predSeedOf(stage, id) {
   const tm = (T.teams || []).find(x => x.id === id);
   if (!tm) return 999;
-  return (stage.key === 's2' && tm.stage2Seed) || tm.seed || 999;
+  // a division's playoffs are 's2d2'... (decision 87)
+  return (/^s2/.test(stage.key) && tm.stage2Seed) || tm.seed || 999;
 }
 // Names for a stage's rounds: Final / Semi-finals ... for a plain bracket, Upper / Lower for double.
 function predRoundName(stage, p) {

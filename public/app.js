@@ -1167,9 +1167,28 @@ function withDivisionT(d, fn) {
     teams: (whole.teams || []).filter(x => (x.division || 0) === d),
     matches: (whole.matches || []).filter(m => (m.division || 0) === d),
     championTeamId: champ,
-    status: champ ? 'finished' : whole.status
+    status: champ ? 'finished' : whole.status,
+    // its own playoffs (decision 87)
+    stage2: divisionStageTwoOf(d, whole),
+    playoffs: divisionPlayoffsOf(d, whole)
   });
   try { return fn(); } finally { T = whole; }
+}
+// A Swiss with divisions and playoffs plays one set of playoffs per division (decision 87). Their
+// settings are the tournament's; whether they are built, who went through and how often they were
+// redone is the division's own (stage2.divs on the server, playoffs.divs in the status).
+function divisionStageTwoOf(d, t) {
+  t = t || T;
+  const s = t && t.stage2;
+  if (!s || !s.cutTo) return s || null;
+  const own = (s.divs && s.divs[d]) || {};
+  return Object.assign({}, s, { built: own.built || 0, field: own.field || [], redraws: own.redraws || 0 });
+}
+function divisionPlayoffsOf(d, t) {
+  t = t || T;
+  const p = t && t.playoffs;
+  if (!p || !p.divs) return p || null;
+  return Object.assign({}, p, p.divs.find(x => x.division === d) || { made: 0, built: 0, locked: 0, swissDone: 0, redraws: 0 }, { divs: null });
 }
 // A captains draft has one tab for its players and its draft (decision 73), and with divisions one
 // per division once the draft starts: 'teams' is the first (or only) one, 'teams2' the second...
@@ -1438,6 +1457,8 @@ function isPlayoffKey(b) { return b === 'wb' || b === 'lb' || b === 'gf' || b ==
 // Is the playoff bracket double elimination (or the bracket itself, without playoffs)?
 function bracketIsDoubleT(t) {
   const tt = (t || T) || {};
+  // the playoffs of a Swiss (its winners bracket rounds were called FINAL / SEMI-FINAL)
+  if (tt.bracketType === 'swiss') return !!(tt.stage2 && tt.stage2.cutTo && tt.stage2.type === 'double');
   const ep = elimPlanT(tt);
   return ep ? ep.type === 'double' : tt.bracketType === 'double';
 }
@@ -1465,6 +1486,8 @@ function thirdPlaceEligible(t) {
   if (ep) return ep.type === 'single' && (ep.built ? ((t.stage2 && t.stage2.field) || []).length : ep.cut) >= 4;
   if (t.bracketType === 'single') return !((t.divisions || 0) > 1) && (t.teams || []).length >= 4;
   if (t.bracketType !== 'swiss') return false;
+  // a division's playoffs have none, like a division's bracket (decision 87)
+  if (divisionsOnT(t)) return false;
   const s2 = stageTwoCfgOf(t);
   if (!s2 || s2.type === 'double') return false;
   return (s2.built ? (s2.field || []).length : s2.cutTo) >= 4;
@@ -1473,7 +1496,11 @@ function thirdPlaceEligible(t) {
 function thirdPlaceOn(t) {
   t = t || T;
   if (thirdPlaceMatchOf(t)) return true;
-  if (t.bracketType === 'swiss') { const s2 = stageTwoCfgOf(t); return !!(s2 ? s2.thirdPlace : (t.plan && t.plan.s2Third)); }
+  if (t.bracketType === 'swiss') {
+    if (divisionsOnT(t)) return false;
+    const s2 = stageTwoCfgOf(t);
+    return !!(s2 ? s2.thirdPlace : (t.plan && t.plan.s2Third));
+  }
   const ep = elimPlanT(t);
   if (ep) return ep.third;
   return !!((t.cfg && t.cfg.thirdPlace) || (!t.cfg && t.plan && t.plan.thirdPlace));
@@ -1484,7 +1511,9 @@ function bracketTabName(t) {
   t = t || T;
   if (t.competition === 'ffa') return 'Rounds';
   if (t.bracketType !== 'swiss') return 'Bracket';
-  return (t.playoffs && t.playoffs.made) || stageTwoLive(t) ? 'Bracket' : 'Rounds';
+  // with divisions (decision 87) once any division's playoffs exist
+  if ((t.playoffs && t.playoffs.made) || stageTwoLive(t)) return divisionsOnT(t) ? 'Brackets' : 'Bracket';
+  return 'Rounds';
 }
 
 // One client-side Swiss table, used by the standings tab and by any badge that needs a
@@ -1672,7 +1701,8 @@ function planSummary(t) {
     if (p.decidingBo) parts.push('Bo' + p.decidingBo + ' when a win qualifies or a loss eliminates');
   }
   if (p.stage2) {
-    parts.push('top ' + (p.s2CutTo || 8) + ' go to a ' + (p.s2Type === 'double' ? 'double' : 'single') + '-elimination playoff bracket'
+    // with divisions every division its own (decision 87)
+    parts.push('top ' + (p.s2CutTo || 8) + (divisionsOnT(t) ? ' of every division go to its own ' : ' go to a ') + (p.s2Type === 'double' ? 'double' : 'single') + '-elimination playoff bracket'
       + (p.s2Type !== 'double' && thirdPlaceOn(t) ? ' with a 3rd place match' : '')
       + (swissSplitOn(t) ? ' (' + swissSplitText(p.s2CutTo || 8) + ')' : ''));
   } else if (p.final) {

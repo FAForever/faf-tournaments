@@ -852,10 +852,13 @@ async function renderHost() {
     // record cuts work out their own round count, so the planned number only shows without them
     const roundsWrap = document.getElementById('pSwRoundsWrap');
     if (roundsWrap) roundsWrap.style.display = on ? 'none' : '';
-    // double-elimination playoffs already decide 3rd place in the losers bracket
+    // double-elimination playoffs already decide 3rd place in the losers bracket; a division's
+    // playoffs have no 3rd place match, like a division's bracket (decision 87)
     const s2third = document.getElementById('pSwS2ThirdWrap');
     const s2type = document.getElementById('pSwS2Type');
-    if (s2third) s2third.style.display = (s2type && s2type.value === 'double') ? 'none' : 'flex';
+    const btSel0 = document.getElementById('cBracket');
+    const divsPo = !!(btSel0 && btSel0.value === 'swiss' && st2 && st2.checked && (parseInt((document.getElementById('cDivisions') || {}).value, 10) || 0) > 1);
+    if (s2third) s2third.style.display = (s2type && s2type.value === 'double') || divsPo ? 'none' : 'flex';
     // split (decision 86): double elimination only; the seeds then cannot pick their opponents
     const splitWrap = document.getElementById('pSwS2SplitWrap');
     const splitCk = document.getElementById('pSwS2Split');
@@ -868,8 +871,9 @@ async function renderHost() {
       splitWhy.textContent = splitOn ? 'Like Challonge\u2019s "Split participants": with ' + (parseInt((document.getElementById('pSwS2Cut') || {}).value, 10) || 8) + ' through, '
         + swissSplitText(parseInt((document.getElementById('pSwS2Cut') || {}).value, 10) || 8) + '. The teams through can be everyone: the Swiss then only seeds the playoffs. Nobody chooses their opponent.' : '';
     }
+    // nor with divisions: every division's playoffs are seeded from its own table (decision 87)
     const pickCk0 = document.getElementById('pPickPhase');
-    if (pickCk0) { if (splitOn && pickCk0.checked) { pickCk0.checked = false; } pickCk0.disabled = splitOn; }
+    if (pickCk0) { if ((splitOn || divsPo) && pickCk0.checked) { pickCk0.checked = false; } pickCk0.disabled = splitOn || divsPo; }
     // a plain top-2 final and a playoff bracket are two answers to the same question
     const finalRow = document.getElementById('pSwFinal');
     if (finalRow) finalRow.disabled = !!(st2 && st2.checked);
@@ -931,9 +935,9 @@ async function renderHost() {
     const allowed = comp.value === 'team' && (cBracket.value === 'single' || cBracket.value === 'double' || swiss);
     box.style.display = allowed ? '' : 'none';
     const n = parseInt((document.getElementById('cDivisions') || {}).value, 10) || 0;
-    // a Swiss with divisions has no playoffs after it: every division ends in its own final
+    // a Swiss with divisions: every division its own playoffs too (decision 87)
     const st2 = document.getElementById('pSwStage2');
-    if (st2) st2.disabled = allowed && swiss && n > 1 && !st2.checked;
+    syncSwissExtras();
     const row = document.getElementById('divNamesRow');
     if (row) row.style.display = n > 1 ? 'flex' : 'none';
     document.querySelectorAll('[data-divnamebox]').forEach(el => { el.style.display = parseInt(el.dataset.divnamebox, 10) <= n ? '' : 'none'; });
@@ -945,7 +949,9 @@ async function renderHost() {
     how.textContent = (draft
       ? 'The ' + nm(1) + ' captains draft first, and everyone they pick plays in the ' + nm(1) + ' bracket. Whoever is left is drafted into the ' + nm(2) + ' bracket by its own captains' + (n > 2 ? ', and so on down' : '') + '. You set how many captains each division gets on the Teams tab.'
       : 'When signups close, the teams are split by combined rating: the strongest into ' + nm(1) + ', the next into ' + nm(2) + (n > 2 ? ', and so on' : '') + '. You can move teams between divisions before the start. Each division plays its own bracket and has its own winner.')
-      + (swiss ? ' With a Swiss every division plays its own rounds, table and final, on its own tab.' + (st2 && st2.checked ? ' Turn off the playoffs after the Swiss above: they do not go with divisions.' : '') : '');
+      + (swiss ? (st2 && st2.checked
+        ? ' With a Swiss every division plays its own rounds and table, then its own playoffs, on its own tab. They are seeded from its own table: nobody chooses their playoff opponent.'
+        : ' With a Swiss every division plays its own rounds, table and final, on its own tab.') : '');
   };
 
   // Playoffs after an elimination bracket (decision 84): single or double elimination only, and not
@@ -1774,7 +1780,8 @@ function drawTournament() {
     if (tb === 'log') return 'Log';
     if (merged && isDraftTab(tb)) return draftTabLabel(draftTabDivision(tb));
     if (tb === 'teams' && T.status === 'draft') return 'Draft';
-    if (isBracketTab(tb) && divisionsOnT()) return divisionNameOf(tabDivision(tb)) + (T.bracketType === 'swiss' ? ' rounds' : ' bracket');
+    // a Swiss division's tab is its rounds until its playoffs exist (decision 87)
+    if (isBracketTab(tb) && divisionsOnT()) return divisionNameOf(tabDivision(tb)) + (T.bracketType === 'swiss' && !((divisionPlayoffsOf(tabDivision(tb)) || {}).made) ? ' rounds' : ' bracket');
     if (tb === 'bracket') return bracketTabName(T);
     if (tb === 'vetoes') {
       const pending = T.matches.filter(m => m.veto && !m.veto.done).length;
