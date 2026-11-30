@@ -1513,16 +1513,16 @@ function subsPanelHTML() {
 // The organizer's divisions panel: split, or move a team (drafted, team single/double elim).
 function divisionsPanelHTML(admin) {
   let html = '';
-  // Divisions (King/Prince) - team brackets (single/double elim, or a Swiss without playoffs after
-  // it, decision 77), before the start
+  // Divisions (King/Prince) - team brackets (single/double elim, or a Swiss, decision 77, with its
+  // playoffs if it has them, decision 87), before the start
   const swissPlayoffs = T.bracketType === 'swiss' && !!(T.plan && T.plan.stage2);
-  if (T.status === 'drafted' && admin && T.competition === 'team' && (T.bracketType === 'single' || T.bracketType === 'double' || (T.bracketType === 'swiss' && !swissPlayoffs))) {
+  if (T.status === 'drafted' && admin && T.competition === 'team' && (T.bracketType === 'single' || T.bracketType === 'double' || T.bracketType === 'swiss')) {
     const divs = divisionsOnT() ? T.divisions : 0;
     const fromDraft = T.formation === 'draft' && T.draft && (T.draft.division || (T.draftDone || []).length);
     html += `<div class="panel section"><h2>Divisions</h2>
       <p class="muted small">${fromDraft
         ? 'The draft decided the divisions: every team plays in the division its captain drafted for. You can still move a team below.'
-        : 'Optionally split the teams into divisions (e.g. King and Prince). Each plays its own ' + (T.bracketType === 'swiss' ? 'Swiss' : 'bracket') + ', on its own tab, with its own champion. Split by combined team rating, then adjust below.'}</p>
+        : 'Optionally split the teams into divisions (e.g. King and Prince). Each plays its own ' + (T.bracketType === 'swiss' ? (swissPlayoffs ? 'Swiss and its own playoffs' : 'Swiss') : 'bracket') + ', on its own tab, with its own champion. Split by combined team rating, then adjust below.'}</p>
       <div class="row" style="gap:8px;align-items:center;flex-wrap:wrap">
         <span class="muted small">Split into</span>
         <select id="divCount" style="width:auto">${[1, 2, 3, 4].map(n => '<option value="' + n + '"' + ((divs || 1) === n ? ' selected' : '') + '>' + (n === 1 ? 'One bracket (no split)' : n + ' divisions') + '</option>').join('')}</select>
@@ -2237,7 +2237,7 @@ function openStartConfig() {
   const comfy = cutsOn ? Math.pow(2, Math.max(cutW, cutL) + 1) : 0;
   return modal(`
     <h3>Swiss setup</h3>
-    <p class="muted small">${divs ? esc(sizes.map((k, i) => divisionNameOf(i + 1) + ' ' + k).join(', ') + ' teams. Every division plays its own Swiss with these settings: its own rounds, table and final, on its own tab.') : n + ' teams.'} ${cutsOn
+    <p class="muted small">${divs ? esc(sizes.map((k, i) => divisionNameOf(i + 1) + ' ' + k).join(', ') + ' teams. Every division plays its own Swiss with these settings: ' + (s2On ? 'its own rounds and table, then its own playoffs' : 'its own rounds, table and final') + ', on its own tab.') : n + ' teams.'} ${cutsOn
       ? 'Teams leave the stage the moment they hit either mark; pairings stay inside a score group and rematches are avoided.'
       : 'Everyone plays every round; pairings by standings, rematches avoided.'}</p>
     ${cutsOn ? `<div class="infocell" style="margin:0 0 12px">
@@ -2249,7 +2249,8 @@ function openStartConfig() {
     </div>` : ''}
     ${s2On ? `<div class="infocell" style="margin:0 0 12px">
       <div class="mono small muted">SECOND STAGE</div>
-      <div>${s2Cut === n ? 'All ' + n : 'Top ' + s2Cut} go through to a ${sp.s2Type === 'double' ? 'double' : 'single'}-elimination playoff bracket${sp.s2Type !== 'double' && sp.s2Third ? ' with a 3rd place match' : ''}${swissSplitOn(T) ? ': ' + esc(swissSplitText(s2Cut)) : ''}</div>
+      <div>${divs ? (sizes.every(k => k === s2Cut) ? 'All ' + s2Cut : 'The top ' + s2Cut) + ' of every division go through to its own' : (s2Cut === n ? 'All ' + n : 'Top ' + s2Cut) + ' go through to a'} ${sp.s2Type === 'double' ? 'double' : 'single'}-elimination playoff bracket${sp.s2Type !== 'double' && sp.s2Third && !divs ? ' with a 3rd place match' : ''}${swissSplitOn(T) ? ': ' + esc(swissSplitText(s2Cut)) : ''}</div>
+      ${divs && sizes.some(k => k < s2Cut) ? `<div class="small warn" style="margin-top:4px">${esc(divisionNameOf(sizes.findIndex(k => k < s2Cut) + 1))} has only ${sizes.find(k => k < s2Cut)} teams: lower the number going through on the Format panel first.</div>` : ''}
       <div class="muted small" style="margin-top:4px">Built automatically in this same tournament when the Swiss stage ends.</div>
     </div>` : ''}
     <div id="swRoundsWrap" style="display:${cutsOn ? 'none' : ''}">

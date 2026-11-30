@@ -353,8 +353,9 @@ function swissStandingsHTML(title) {
   // place match and on down. The Swiss table below is how everyone got there.
   const field = (stageTwoLive() && Array.isArray(T.stage2.field)) ? T.stage2.field : [];
   const inField = T.teams.filter(x => field.indexOf(x.id) >= 0);
+  // with divisions each division's own (decision 87): "King playoff standings"
   const playoffHTML = inField.length
-    ? `<div class="panel section"><h2>Playoff <span class="h2-strong">Standings</span></h2>${eliminationPlacingsTable(inField)}</div>` : '';
+    ? `<div class="panel section"><h2>${title ? esc(title) + ' playoff' : 'Playoff'} <span class="h2-strong">Standings</span></h2>${eliminationPlacingsTable(inField)}</div>` : '';
   return playoffHTML + `<div class="panel section"><h2>${title ? esc(title) : 'Swiss'} <span class="h2-strong">Standings</span></h2>
     ${note.length ? `<p class="muted small" style="margin:-4px 0 10px">${esc(note.join(' \u00b7 '))}</p>` : ''}
     ${byBeaten ? `<p class="muted small" style="margin:-4px 0 10px">${esc(swissTiebreakText('beaten'))}</p>` : ''}
@@ -1933,7 +1934,10 @@ async function drawAdmin(el) {
         el.querySelectorAll('[data-afdivname]').forEach(x => { x.style.display = parseInt(x.dataset.afdivname, 10) <= nd ? '' : 'none'; });
         if (g('af_divNames')) g('af_divNames').style.display = nd > 1 ? 'flex' : 'none';
       }
-      if (g('af_sw2thirdWrap')) g('af_sw2thirdWrap').style.display = (g('af_sw2type') && g('af_sw2type').value === 'double') ? 'none' : 'flex';
+      // a Swiss with divisions and playoffs (decision 87): every division its own, with no 3rd place
+      // match (like a division's bracket) and nobody picking an opponent
+      const divsPo = !isFfa && bt === 'swiss' && !!(g('af_sw2') && g('af_sw2').checked) && (parseInt((g('af_divisions') || {}).value, 10) || 0) > 1;
+      if (g('af_sw2thirdWrap')) g('af_sw2thirdWrap').style.display = (g('af_sw2type') && g('af_sw2type').value === 'double') || divsPo ? 'none' : 'flex';
       // split (decision 86): double elimination playoffs only; the seeds then do not pick
       {
         const dblPo = !!(g('af_sw2type') && g('af_sw2type').value === 'double');
@@ -1946,26 +1950,26 @@ async function drawAdmin(el) {
           why.textContent = splitOn ? 'Like Challonge\u2019s "Split participants": with ' + n + ' through, ' + swissSplitText(n)
             + '. The teams through can be everyone: the Swiss then only seeds the playoffs. Nobody chooses their opponent.' : '';
         }
-        if (g('af_pick')) { if (splitOn && g('af_pick').checked) g('af_pick').checked = false; g('af_pick').disabled = splitOn; }
+        if (g('af_pick')) { if ((splitOn || divsPo) && g('af_pick').checked) g('af_pick').checked = false; g('af_pick').disabled = splitOn || divsPo; }
       }
       if (g('af_swCutBox')) g('af_swCutBox').style.display = (g('af_swcuts') && g('af_swcuts').checked) ? 'block' : 'none';
       // record cuts work out their own round count, so the planned number only shows without them
       if (g('af_swRoundsWrap')) g('af_swRoundsWrap').style.display = (g('af_swcuts') && g('af_swcuts').checked) ? 'none' : 'block';
       if (g('af_sw2Box')) g('af_sw2Box').style.display = (g('af_sw2') && g('af_sw2').checked) ? 'block' : 'none';
       if (g('af_swfinal')) g('af_swfinal').disabled = !!(g('af_sw2') && g('af_sw2').checked);
-      // a Swiss with divisions (decision 77): every division plays its own Swiss, and there are no
-      // playoffs after it
+      // a Swiss with divisions (decision 77): every division plays its own Swiss, and its own playoffs
+      // after it (decision 87)
       {
         const nd = parseInt((g('af_divisions') || {}).value, 10) || 0;
         const swissDivs = !isFfa && bt === 'swiss' && nd > 1;
         const s2 = g('af_sw2') && g('af_sw2').checked;
         if (g('af_divSwiss')) {
           g('af_divSwiss').style.display = swissDivs ? 'block' : 'none';
-          g('af_divSwiss').textContent = 'Every division plays its own Swiss with the settings below: its own rounds, table and '
-            + ((g('af_swfinal') && !g('af_swfinal').checked) ? 'champion' : 'final') + ', on its own tab.'
-            + (s2 ? ' Turn off the second stage below first: playoffs after the Swiss do not go with divisions.' : '');
+          g('af_divSwiss').textContent = s2
+            ? 'Every division plays its own Swiss with the settings below, its own rounds and table, then its own playoffs, on its own tab. Nobody chooses their playoff opponent.'
+            : 'Every division plays its own Swiss with the settings below: its own rounds, table and '
+              + ((g('af_swfinal') && !g('af_swfinal').checked) ? 'champion' : 'final') + ', on its own tab.';
         }
-        if (g('af_sw2')) g('af_sw2').disabled = swissDivs && !s2;
       }
       // playoffs after an elimination bracket (decision 84): not with ending early, nor with divisions
       if (g('af_elimPo')) {
