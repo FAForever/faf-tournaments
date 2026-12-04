@@ -547,7 +547,7 @@ async function renderHost() {
               <input type="checkbox" id="pSwFinal" checked> Final between the top 2 after the last round
             </label>
             <label style="display:flex;align-items:center;gap:9px;cursor:pointer;text-transform:none;font-family:var(--body);font-size:13px;color:var(--text)">
-              <input type="checkbox" id="pSwFast"> Fast pairing \u2014 next matchup starts as soon as two teams are free
+              <input type="checkbox" id="pSwFast"> Fast pairing - a team's next round starts as soon as another team has finished the same round
             </label>
             <div style="margin-top:8px"><div class="muted small">Order within the same record</div>
               <select id="pTiebreak"><option value="gd" selected>Game difference</option><option value="beaten">Sum of the scores of the opponents beaten, then random</option></select>

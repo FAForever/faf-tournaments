@@ -903,7 +903,7 @@ async function drawAdmin(el) {
             <input type="checkbox" id="af_swfinal"${p.final === 0 ? '' : ' checked'}> Final between the top 2 after the last round
           </label>
           <label style="display:flex;align-items:center;gap:9px;cursor:pointer;text-transform:none;font-family:var(--body);font-size:13px;color:var(--text)">
-            <input type="checkbox" id="af_swfast"${p.fast ? ' checked' : ''}> Fast pairing \u2014 next matchup starts as soon as two teams are free
+            <input type="checkbox" id="af_swfast"${p.fast ? ' checked' : ''}> Fast pairing - a team's next round starts as soon as another team has finished the same round
           </label>
           <div style="margin-top:8px"><div class="muted small">Order within the same record</div>
             <select id="af_tiebreak"><option value="gd"${T.tiebreak !== 'beaten' ? ' selected' : ''}>Game difference</option><option value="beaten"${T.tiebreak === 'beaten' ? ' selected' : ''}>Sum of the scores of the opponents beaten, then random</option></select>
