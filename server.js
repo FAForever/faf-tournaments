@@ -8884,6 +8884,17 @@ async function handleAPI(req, res, url) {
           // With record cuts the round count is derived, not chosen: the longest a team can
           // last is (winCut-1) wins plus (lossCut-1) losses plus the game that decides it.
           const cutRounds = swissCutRounds(ex.winCut, ex.lossCut);
+          // Every round of an odd field has a bye, fast pairing too, and nobody gets two (decision 89):
+          // so an odd field (or division) plays at most as many rounds as it has teams.
+          if (!cutRounds) {
+            const want = intIn(c.rounds, 1, 15, cleanSwissRounds((t.plan || {}).rounds) || defR);
+            const fields = divs ? divSizes.map((k, i) => ({ k, d: i + 1 })) : [{ k: n, d: 0 }];
+            const over = fields.find(f => f.k % 2 === 1 && want > f.k);
+            if (over) {
+              return bad(res, (over.d ? divisionName(t, over.d) + ' has ' + over.k + ' teams, so it can play' : 'With ' + over.k + ' teams the Swiss can play')
+                + ' at most ' + over.k + ' rounds: every round has a bye, and nobody gets a second one. Lower the number of rounds to ' + over.k + ' or fewer.');
+            }
+          }
           t.cfg = {
             rounds: cutRounds || intIn(c.rounds, 1, 15, cleanSwissRounds((t.plan || {}).rounds) || defR),
             bo: (parseInt(c.bo, 10) === 1) ? 1 : 3,

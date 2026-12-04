@@ -2267,7 +2267,7 @@ function openStartConfig() {
       <div id="swFinalBoWrap"><label>Final is</label>${boSelect('swFinalBo', sp.finalBo || 5)}</div>
     </div>
     <label style="display:${cutsOn ? 'none' : 'flex'};align-items:center;gap:9px;cursor:pointer;text-transform:none;font-family:var(--body);font-size:13px;color:var(--text)">
-      <input type="checkbox" id="swFast" ${sp.fast ? 'checked' : ''}> Fast pairing \u2014 next matchup starts as soon as two teams are free
+      <input type="checkbox" id="swFast" ${sp.fast ? 'checked' : ''}> Fast pairing - a team's next round starts as soon as another team has finished the same round
     </label>
     <div class="actions"><button class="btn ghost" id="cfgCancel">Cancel</button><button class="btn primary" id="cfgGo">Start round 1</button></div>`,
     root => {
@@ -2281,6 +2281,10 @@ function openStartConfig() {
         const bits = [];
         if (planR && v === planR) bits.push('As planned on the Format panel.');
         if (freshR >= 1 && v > freshR) bits.push((divs ? 'The smallest division (' + nField + ' teams)' : n + ' teams') + ' can only play ' + freshR + ' round' + (freshR === 1 ? '' : 's') + ' without someone meeting the same opponent twice.');
+        // every round of an odd field has a bye, and nobody gets two (decision 89): the start refuses more
+        // (always with the line above: an odd field meets everyone in as many rounds as it has teams)
+        const over = cutsOn ? null : (divs ? sizes.map((k, i) => ({ k, nm: divisionNameOf(i + 1) })) : [{ k: n, nm: '' }]).find(f => f.k % 2 === 1 && v > f.k);
+        if (over) bits.push((over.nm ? over.nm + ' has ' + over.k + ' teams, so at most ' : 'With ' + over.k + ' teams at most ') + over.k + ' rounds: every round has a bye, and nobody gets a second one.');
         rNote.textContent = bits.join(' ');
         rNote.className = 'small ' + (freshR >= 1 && v > freshR ? 'warn' : 'muted');
       };
