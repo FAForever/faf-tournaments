@@ -1627,6 +1627,13 @@ function vetoHTML(m) {
     const mo = mapObj(mp);
     return (mo && mo.image) ? '<img class="vm-thumb" src="/map-images/' + encodeURIComponent(mo.image) + '" alt="" loading="lazy">' : '';
   };
+  // A look at a map without choosing it (decision 93): someone clicked a map to see it bigger and
+  // banned it. Under each map to ban or pick; opens the map's preview and marks nothing.
+  const vPeek = (mp) => {
+    const mo = mapObj(mp);
+    return (mo && (mo.image || mo.description || mapSpecLines(mo).length))
+      ? '<button type="button" class="vm-peek" data-veto-peek="' + esc(mp) + '" title="' + esc('Preview ' + mapName(mp)) + '">\u{1F50D} Preview</button>' : '';
+  };
   const remainingSpans = () => '<div class="veto-remaining">' + (v.remaining || []).map(mp =>
     '<span class="veto-map vm-card avail" data-map-info="' + esc(mp) + '">' + vThumb(mp) + '<span class="vm-name">' + esc(mapName(mp)) + '</span></span>').join('') + '</div>';
 
@@ -1639,8 +1646,8 @@ function vetoHTML(m) {
       <div class="veto-act-title"><span class="turn-dot"></span>${mineNow ? 'Your turn' : 'Acting for ' + esc(turnName)}: ${actBadge} ${actionWord === 'ban' ? 'a map' : 'the map for game ' + forGame}</div>
       <div class="veto-act-help">${what}</div>
       <div class="veto-remaining">${(v.remaining || []).map(mp =>
-        '<button type="button" class="veto-map vm-card act-' + actionWord + '" data-veto-map="' + esc(mp) + '"><span class="vm-tag">' + (actionWord === 'ban' ? '\u2715 Ban' : '\u2713 Pick') + '</span>'
-        + vThumb(mp) + '<span class="vm-name">' + esc(mapName(mp)) + '</span></button>').join('')}</div>
+        '<span class="vm-slot"><button type="button" class="veto-map vm-card act-' + actionWord + '" data-veto-map="' + esc(mp) + '"><span class="vm-tag">' + (actionWord === 'ban' ? '\u2715 Ban' : '\u2713 Pick') + '</span>'
+        + vThumb(mp) + '<span class="vm-name">' + esc(mapName(mp)) + '</span></button>' + vPeek(mp) + '</span>').join('')}</div>
       <div class="veto-confirm" data-veto-bar="${esc(m.id)}"></div>
     </div>`;
   }
@@ -1734,11 +1741,15 @@ function wireVeto(box, m) {
     box._vetoKeys = 1;
     box.addEventListener('keydown', e => { if (e.key === 'Escape' && _vetoArmed) { _vetoArmed = null; const p = box._vetoPaint; if (p) p(); } });
     box.addEventListener('click', e => {
-      if (e.target.closest('[data-veto-map], [data-veto-bar]') || !_vetoArmed) return;
+      if (e.target.closest('[data-veto-map], [data-veto-bar], [data-veto-peek]') || !_vetoArmed) return;
       _vetoArmed = null; const p = box._vetoPaint; if (p) p();
     });
   }
   box._vetoPaint = paint;
+  // Preview (decision 93): the map's details on top; a map already marked stays marked
+  box.querySelectorAll('[data-veto-peek]').forEach(b => {
+    b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); showMapInfo(b.dataset.vetoPeek); };
+  });
   box.querySelectorAll('[data-veto-seta]').forEach(btn => {
     btn.onclick = async () => {
       const teamA = btn.dataset.team;
@@ -3470,7 +3481,7 @@ function swissGridModel() {
   const nRounds = parseInt((T.cfg || {}).rounds, 10) || 0;
   const finished = !cuts.on && !hiddenFrom && nRounds > 0
     && !ms.some(m => m.status !== 'done' && m.status !== 'bye')
-    && (T.teams || []).every(tm => { const r = now[tm.id]; return !!r && r.w + r.l >= nRounds; });
+    && (T.teams || []).every(tm => { const r = now[tm.id]; return tm.withdrawn || (!!r && r.w + r.l >= nRounds); });
   const order = Array.isArray(T.swissOrder) ? T.swissOrder : [];
   const rank = id => { const i = order.indexOf(id); return i < 0 ? 999 + (teamSeed(id) || 0) : i; };
   const boxes = {};
@@ -3478,7 +3489,9 @@ function swissGridModel() {
     const r = now[tm.id];
     if (!r) continue;
     let kind = '';
-    if (cuts.on) kind = (cuts.win && r.w >= cuts.win) ? 'q' : ((cuts.loss && r.l >= cuts.loss) ? 'e' : '');
+    // taken out by an organizer (decision 94): a box of its own after the rounds it played
+    if (tm.withdrawn) kind = 'w';
+    else if (cuts.on) kind = (cuts.win && r.w >= cuts.win) ? 'q' : ((cuts.loss && r.l >= cuts.loss) ? 'e' : '');
     else if (finished) kind = 'f';
     if (!kind) continue;
     const k = kind + ':' + recKey(r);
@@ -3579,7 +3592,7 @@ function drawSwissGrid(el) {
         const box = document.createElement('div');
         box.className = 'swresult ' + b.kind;
         box.dataset.rec = b.w + '-' + b.l;
-        const label = b.kind === 'q' ? 'Qualified' : (b.kind === 'e' ? 'Eliminated' : 'Final record');
+        const label = b.kind === 'q' ? 'Qualified' : (b.kind === 'e' ? 'Eliminated' : (b.kind === 'w' ? 'Withdrawn' : 'Final record'));
         box.innerHTML = '<div class="swresult-head"><span class="swrec">' + b.w + '-' + b.l + '</span><span class="swres-label">' + label + '</span></div>'
           + b.teams.map(tid => '<div class="swresult-team' + (model.through.has(tid) ? ' through' : '') + '" data-teamid="' + esc(tid) + '" title="' + esc(teamName(tid)) + '">'
             + esc(bracketLabel(tid)) + (tid === champ ? ' <span title="Champion">\u{1F3C6}</span>' : '') + '</div>').join('');

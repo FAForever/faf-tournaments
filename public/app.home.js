@@ -2415,7 +2415,9 @@ function fillQueue(el, matches, withReport) {
       inner += `<span class="qteams">
         <span class="${w1 ? 'qwin' : ''}"${bracketLabelTitle(m.team1)}>${esc(bracketLabel(m.team1) || 'TBD')}</span><span class="qvs">VS</span>
         <span class="${w2 ? 'qwin' : ''}"${bracketLabelTitle(m.team2)}>${esc(bracketLabel(m.team2) || 'TBD')}</span></span>`;
-      if (m.score1 != null) inner += `<span class="qscore">${m.score1} — ${m.score2}</span>`;
+      // a forfeit's loser has no score (-1): FF, as on the bracket and the Matches tab
+      const qs = (s, tid) => (m.forfeit && m.forfeit === tid && s < 0) ? 'FF' : s;
+      if (m.score1 != null) inner += `<span class="qscore">${qs(m.score1, m.team1)} \u2014 ${qs(m.score2, m.team2)}</span>`;
       if (m.status === 'live') inner += `<span class="livechip">LIVE</span>`;
       // Picks and bans still to do (decision 90): the map veto, or factions a player still owes.
       // Said as on the Matches tab, and a click opens the veto, as the link on a bracket box does.
