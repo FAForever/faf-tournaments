@@ -327,7 +327,7 @@ function predBracketHTML(stage, picks, marks, editable) {
           const won = a && a.w && a.w === id;
           const sd = predSeedOf(stage, id);
           return '<button type="button" class="pred-team' + (on ? ' on' : '') + (won ? ' won' : '') + '" data-pk="' + esc(p.k) + '" data-pt="' + esc(id) + '"' + (editable ? '' : ' disabled') + '>'
-            + (sd < 999 ? '<span class="seedtag">' + sd + '</span>' : '') + '<span class="pt-name">' + esc(teamName(id) || id) + '</span>'
+            + (sd < 999 ? '<span class="seedtag">' + sd + '</span>' : '') + '<span class="pt-name"' + bracketLabelTitle(id) + '>' + esc(bracketLabel(id) || id) + '</span>'
             + (won ? '<span class="pt-won" title="Won this match">WON</span>' : '') + '</button>';
         };
         h += '<div class="pred-match' + (mk === 1 ? ' ok' : mk === 0 ? ' no' : '') + '"><div class="pm-label"><span>M' + (p.i + 1) + '</span>' + mark + '</div>' + team(0) + team(1) + '</div>';
@@ -381,7 +381,7 @@ function predRecordsListHTML(stage, picks, marks, editable) {
     const btns = choices.length > 8
       ? '<select data-precsel="' + esc(tm.id) + '"' + (editable ? '' : ' disabled') + '><option value="">-</option>' + choices.map(rc => '<option' + (picks[tm.id] === rc ? ' selected' : '') + '>' + esc(rc) + '</option>').join('') + '</select>'
       : choices.map(rc => '<button type="button" class="pred-rc' + (picks[tm.id] === rc ? ' on' : '') + '" data-prec="' + esc(tm.id) + '" data-rc="' + esc(rc) + '"' + (editable ? '' : ' disabled') + '>' + esc(rc) + '</button>').join('');
-    h += '<div class="pred-recrow' + (mk === 1 ? ' ok' : mk === 0 ? ' no' : '') + '"><span class="seedtag">' + (tm.seed || '') + '</span><span class="pr-name">' + esc(tm.name) + '</span>'
+    h += '<div class="pred-recrow' + (mk === 1 ? ' ok' : mk === 0 ? ' no' : '') + '"><span class="seedtag">' + (tm.seed || '') + '</span><span class="pr-name"' + bracketLabelTitle(tm.id) + '>' + esc(bracketLabel(tm.id)) + '</span>'
       + '<span class="pred-rec">' + btns + '</span>'
       + '<span class="pr-now muted small">' + (a ? (fin ? 'went ' + esc(now) : 'now ' + esc(now)) : '') + '</span>'
       + (mk === 1 ? '<span class="pred-mark ok">\u2713</span>' : mk === 0 ? '<span class="pred-mark no">\u2717</span>' : '<span class="pred-mark"></span>') + '</div>';
@@ -394,7 +394,7 @@ function predChampionHTML(stage, picks, marks, editable) {
   const champ = stage.actual && stage.actual.champion;
   const mk = marks.champion;
   return '<div class="pred-grid">' + teams.map(tm => '<button type="button" class="pred-team' + (picks.champion === tm.id ? ' on' : '') + (champ === tm.id ? ' won' : '') + '" data-pchamp="' + esc(tm.id) + '"' + (editable ? '' : ' disabled') + '>'
-    + '<span class="seedtag">' + (tm.seed || '') + '</span><span class="pt-name">' + esc(tm.name) + '</span>'
+    + '<span class="seedtag">' + (tm.seed || '') + '</span><span class="pt-name"' + bracketLabelTitle(tm.id) + '>' + esc(bracketLabel(tm.id)) + '</span>'
     + (champ === tm.id ? '<span class="pt-won">CHAMPION</span>' : '')
     + (picks.champion === tm.id && mk === 1 ? '<span class="pred-mark ok">\u2713</span>' : picks.champion === tm.id && mk === 0 ? '<span class="pred-mark no">\u2717</span>' : '') + '</button>').join('') + '</div>';
 }
