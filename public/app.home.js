@@ -2416,6 +2416,11 @@ function fillQueue(el, matches, withReport) {
         <span class="${w2 ? 'qwin' : ''}">${esc(teamName(m.team2) || 'TBD')}</span></span>`;
       if (m.score1 != null) inner += `<span class="qscore">${m.score1} — ${m.score2}</span>`;
       if (m.status === 'live') inner += `<span class="livechip">LIVE</span>`;
+      // Picks and bans still to do (decision 90): the map veto, or factions a player still owes.
+      // Said as on the Matches tab, and a click opens the veto, as the link on a bracket box does.
+      if (matchStateLabel(m, streamerMode && !revealedMatches.has(m.id)).cls === 'veto') {
+        inner += '<a href="#" class="mt-state veto qveto" data-qveto="' + esc(m.id) + '" title="The maps (or factions) of this match are still being banned and picked. Click to open the veto.">Picks &amp; bans \u2192</a>';
+      }
     }
     // its time, when the players agree their own (decision 83)
     const qtv = matchTimeView(m);
@@ -2426,6 +2431,8 @@ function fillQueue(el, matches, withReport) {
     if (showBtn) inner += `<button class="btn amber small" data-m="${m.id}">Report</button>`;
     div.innerHTML = inner;
     if (showBtn) div.querySelector('[data-m]').onclick = () => reportScore(m.id);
+    const qv = div.querySelector('[data-qveto]');
+    if (qv) qv.onclick = (e) => { e.preventDefault(); showVetoPopup(m); };
     const qt = div.querySelector('.qtime');
     if (qt && canTouchTime(m)) { qt.classList.add('clickable'); qt.title += '. Click to change it.'; qt.onclick = () => openMatchTime(m); }
     el.appendChild(div);

@@ -210,6 +210,9 @@ input[type=checkbox] { accent-color: var(--amber); width: 15px; height: 15px; }
 .qitem.done .qrec.qrematch { opacity: 1; }
 .livechip { font-family: var(--mono); font-size: 10px; color: var(--blue); border: 1px solid #5c9ee855; border-radius: 3px; padding: 1px 7px; letter-spacing: 1px; }
 .livechip::before { content: '● '; animation: pulse 1.6s infinite; }
+/* picks and bans still to do on a match in a list of rounds (decision 90): the Matches tab's chip, a link to the veto */
+.qveto { text-decoration: none; cursor: pointer; }
+.qveto:hover { filter: brightness(1.25); }
 
 /* bracket */
 .bsection { margin-bottom: 30px; max-width: 100%; }
@@ -759,7 +762,7 @@ tbody tr:hover { background: #ffffff05; }
   .qteams { font-size: 15px; gap: 6px; }
   .qteams .qvs { margin: 0 2px; }
   .qscore { font-size: 18px; }
-  .qitem .btn.small { align-self: flex-start; }
+  .qitem .btn.small, .qitem .qveto { align-self: flex-start; }
 
   .headrow { flex-direction: column; align-items: flex-start; gap: 8px; }
   .copybox input { font-size: 11px; }
