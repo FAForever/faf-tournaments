@@ -62,6 +62,13 @@ function reportScoreAdmin(m) {
     const paintWin = () => root.querySelectorAll('.win-pick').forEach(b => b.classList.toggle('on', b.dataset.win === chosenWinner));
     root.querySelectorAll('.win-pick').forEach(b => b.onclick = () => { chosenWinner = b.dataset.win; paintWin(); });
     paintWin();
+    // A score that decides the match takes the picked winner with it (decision 95): correcting a 1-0
+    // to 0-1 kept the old winner picked, and the result was saved as 0-1 with the old winner.
+    ['#rs1', '#rs2'].forEach(sel => root.querySelector(sel).addEventListener('input', () => {
+      const a = parseInt(root.querySelector('#rs1').value, 10), c = parseInt(root.querySelector('#rs2').value, 10);
+      const w = (a === maxW && c < maxW) ? m.team1 : (c === maxW && a < maxW) ? m.team2 : '';
+      if (w && chosenWinner && chosenWinner !== w) { chosenWinner = w; paintWin(); }
+    }));
     const conf = async (accept) => {
       try { await api('/api/t/' + T.id + '/report_confirm', { matchId: m.id, accept: accept ? 1 : 0, admin: adminToken(), token: myToken() }); closeModal(); toast(accept ? 'Accepted' : 'Rejected'); await refresh(); }
       catch (e) { toast(e.message, true); }

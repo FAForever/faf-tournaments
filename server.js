@@ -1186,18 +1186,22 @@ function tidyRemovedMatches(t, ids) {
   }
 }
 // ---------- deciders for a Swiss final (decision 80) ----------
-// One sentence: who finished level for a place in the final, and how the deciders settle it.
+// One sentence: who finished level for a place in the final, and how the deciders settle it. They
+// are drawn in `f.order`: the table's order unless that makes a decider a rematch of the Swiss that
+// another order avoids (decision 96), and then the sentence says so.
 function deciderNote(t, f) {
   const nm = id => tTeamName(t, id);
   const list = ids => (ids.length > 1 ? ids.slice(0, -1).map(nm).join(', ') + ' and ' + nm(ids[ids.length - 1]) : ids.map(nm).join(''));
   const lead = list(f.ids) + ' finished level on ' + f.rec + ' for ' + (f.spots === 1 ? 'the last place' : 'both places') + ' in the final';
   const n = f.ids.length;
+  const o = (Array.isArray(f.order) && f.order.length === n) ? f.order : f.ids;
+  const why = o.some((id, i) => id !== f.ids[i]) ? ' They are paired to avoid rematches from the Swiss where possible.' : '';
   if (f.spots === 1 && n === 2) return lead + ', so they play a decider: the winner goes to the final.';
-  if (f.spots === 1 && n === 3) return lead + ': ' + nm(f.ids[1]) + ' plays ' + nm(f.ids[2]) + ', and the winner plays ' + nm(f.ids[0]) + ' for it.';
-  if (f.spots === 1 && n === 4) return lead + ': two deciders, then the two winners play for it.';
-  if (f.spots === 2 && n === 3) return lead + ': ' + nm(f.ids[0]) + ' plays ' + nm(f.ids[1]) + ' and the winner goes to the final; the loser plays ' + nm(f.ids[2]) + ' for the other place.';
-  if (f.spots === 2 && n === 4) return lead + ': two deciders, and both winners go to the final.';
-  return lead + ', so they play deciders for ' + (f.spots === 1 ? 'it' : 'them') + '.';
+  if (f.spots === 1 && n === 3) return lead + ': ' + nm(o[1]) + ' plays ' + nm(o[2]) + ', and the winner plays ' + nm(o[0]) + ' for it.' + why;
+  if (f.spots === 1 && n === 4) return lead + ': two deciders, then the two winners play for it.' + why;
+  if (f.spots === 2 && n === 3) return lead + ': ' + nm(o[0]) + ' plays ' + nm(o[1]) + ' and the winner goes to the final; the loser plays ' + nm(o[2]) + ' for the other place.' + why;
+  if (f.spots === 2 && n === 4) return lead + ': two deciders, and both winners go to the final.' + why;
+  return lead + ', so they play deciders for ' + (f.spots === 1 ? 'it' : 'them') + '.' + why;
 }
 // For the page: who plays (or played) deciders, per division, with that sentence.
 function swissDecidersView(t) {
@@ -9853,12 +9857,10 @@ async function handleAPI(req, res, url) {
       if (m.status === 'done') {
         if (!admin) return bad(res, 'Already reported — only the organizer can correct it');
         if (m.bracket === 'sw') {
-          const later = t.matches.some(x => x.bracket === 'sw' && x.round > m.round && (x.status === 'live' || x.status === 'done') &&
-            (x.team1 === m.team1 || x.team1 === m.team2 || x.team2 === m.team1 || x.team2 === m.team2));
           // the final of this match's own division: another division's final has nothing to do with it
           const gf = t.matches.find(x => x.bracket === 'gf' && (x.division || 0) === (m.division || 0));
-          if (later || (gf && swissMatchStarted(gf))) {
-            return bad(res, 'Later matches already played — cannot correct');
+          if (gf && swissMatchStarted(gf)) {
+            return bad(res, 'The final has already started, so the Swiss results can no longer be corrected');
           }
           // Deciders for the final (decision 80) are drawn from the whole table: once one has started,
           // the table is history. Until then a correction draws them (and the final) again if needed.
@@ -9866,10 +9868,38 @@ async function handleAPI(req, res, url) {
             return bad(res, 'The deciders for the final have already started, so the Swiss results can no longer be corrected');
           }
           const pv = (divisionsOn(t) && m.division) ? swissDivisionView(t, m.division) : t;
+          // Once the playoffs are being played the Swiss stage is history.
+          if (playoffsMade(pv) && playoffsLocked(pv)) return bad(res, 'The playoffs have already started, so Swiss results can no longer be corrected');
+          // Later rounds of its teams played on top of it no longer stop a correction (decision 95,
+          // Nuggets: "I need to change the score. Doesnt need to change the matching...."): the records
+          // follow it, the rounds already drawn stay as they were drawn, and the rounds still to come
+          // are paired from the corrected records. Such a result must still have a winner (a match
+          // reopened under later rounds would hold its teams up), and with record cuts it must not
+          // change whether a team is through, out or still playing: the rounds after it were drawn
+          // from who was still playing, and could never be put right.
+          const later = t.matches.some(x => x.bracket === 'sw' && x.round > m.round && (x.status === 'live' || x.status === 'done' || x.status === 'bye') &&
+            (x.team1 === m.team1 || x.team1 === m.team2 || x.team2 === m.team1 || x.team2 === m.team2));
+          if (later) {
+            const top = Math.ceil(m.bo / 2);
+            const a = parseInt(b.score1, 10), c = parseInt(b.score2, 10);
+            const win = b.winner ? String(b.winner)
+              : b.forfeit ? (String(b.forfeit) === m.team1 ? m.team2 : m.team1)
+              : (a === top && c < top) ? m.team1 : (c === top && a < top) ? m.team2 : null;
+            if (!win) return bad(res, 'Later rounds have been played since, so the corrected result needs a winner');
+            if (win !== m.winner && swissCuts(pv).on) {
+              const before = swissRecord(pv);
+              const w0 = m.winner, l0 = m.loser;
+              m.winner = win; m.loser = win === m.team1 ? m.team2 : m.team1;
+              const after = swissRecord(pv);
+              m.winner = w0; m.loser = l0;
+              const moved = [m.team1, m.team2].find(id => before[id] && after[id] && before[id].state !== after[id].state);
+              if (moved) {
+                return bad(res, 'Later rounds have been played since, and with record cuts this correction would change whether '
+                  + tTeamName(t, moved) + ' is through, out or still playing, so it cannot be made');
+              }
+            }
+          }
           if (playoffsMade(pv)) {
-            // Once the playoffs are being played the Swiss stage is history, the same rule as for
-            // a Swiss round with later rounds played on top of it.
-            if (playoffsLocked(pv)) return bad(res, 'The playoffs have already started, so Swiss results can no longer be corrected');
             playoffsFrom = playoffSig(pv);
             playoffsAt = pv;
           }

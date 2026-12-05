@@ -293,12 +293,17 @@ function playerName(id) {
   return p ? p.name : '?';
 }
 
+// The round whose maps the deciders for a Swiss final play when they have none of their own: the
+// last one (decision 80; lib/match poolForMatch), before the start the last one planned (decision 97).
+function swissLastRoundKey() {
+  return 'sw:' + swissPlannedRounds(T, (typeof projectedTeamCount === 'function') ? projectedTeamCount() : 0);
+}
 function mapsFor(bracket, round) {
   // Every decider for a Swiss final plays one set of maps, and with none of its own the last
   // round's (decision 80; lib/match poolRoundKey / poolForMatch).
   if (bracket === 'dc') {
     const own = (T.maps && T.maps['dc:1']) || [];
-    return own.length ? own : ((T.maps && T.maps['sw:' + ((T.cfg && T.cfg.rounds) || 0)]) || []);
+    return own.length ? own : ((T.maps && T.maps[swissLastRoundKey()]) || []);
   }
   const own = (T.maps && T.maps[bracket + ':' + round]) || [];
   // A 3rd place match with no maps of its own is played on the semi-finals' maps.
@@ -1569,6 +1574,15 @@ function swissDecidersHere(t) {
   if (!list.length) return null;
   const d = swissDivisionHere(t);
   return list.find(x => (x.division || 0) === d) || null;
+}
+// A Swiss whose top two play a final, with no playoffs after it: teams level for a place in that final
+// play deciders (decision 80), and their maps can be set before anyone knows whether they will be
+// needed (decision 97). Planned before the start, from the Swiss's own settings once it runs.
+function swissDecidersPossible(t) {
+  const tt = (t || T) || {};
+  if (tt.bracketType !== 'swiss' || tt.competition === 'ffa' || swissStageTwoPlanned(tt)) return false;
+  if (tt.cfg && (tt.status === 'running' || tt.status === 'finished')) return !!tt.cfg.final;
+  return !tt.plan || tt.plan.final !== 0;
 }
 // The round in which the two teams of a Swiss match already played each other, or 0 (decision 81).
 function swissRematchRound(m, t) {
