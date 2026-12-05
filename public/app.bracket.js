@@ -73,7 +73,7 @@ function mapsLine(bracket, round, el, bo) {
     // A 3rd place match with no pool of its own plays the semi-finals' pool (lib/match poolForMatch).
     // A decider for a Swiss final with none of its own plays the last Swiss round's (decision 80).
     const semiId = (!pool && bracket === '3p') ? (T.poolAssign || {})['wb:' + (round - 1)]
-      : (!pool && bracket === 'dc') ? (T.poolAssign || {})['sw:' + ((T.cfg && T.cfg.rounds) || 0)] : null;
+      : (!pool && bracket === 'dc') ? (T.poolAssign || {})[swissLastRoundKey()] : null;
     const semiPool = semiId ? pools.find(p => p.id === semiId) : null;
     const fallback = (!pool && !semiPool && pools.length) ? pools[0] : null;
     const shown = pool || semiPool || fallback;
@@ -106,9 +106,12 @@ function mapsLine(bracket, round, el, bo) {
 
   const maps = mapsFor(bracket, round);
   if (!maps.length && !admin) return;
+  // the deciders with no maps of their own play the last round's (decision 80), and say so
+  const asLast = bracket === 'dc' && maps.length && !((T.maps && T.maps['dc:1']) || []).length;
   const div = document.createElement('div');
   div.className = 'mapblock';
   div.innerHTML = '<div class="mapblock-head"><span>MAP POOL</span>' + (admin ? '<a href="#">edit</a>' : '') + '</div>' +
+    (asLast ? '<div class="maprow muted small" title="No maps are set for the deciders, so they are played on the last Swiss round\u2019s. Click edit to set their own.">as the last round</div>' : '') +
     (maps.length ? mapRows(maps) : '<div class="maprow muted">no maps set</div>');
   const a = div.querySelector('a');
   if (a) a.onclick = e => { e.preventDefault(); editMaps(bracket, round, bo); };
@@ -145,7 +148,7 @@ function pickPoolForRound(bracket, round) {
     <div class="pick-rows">${rows}</div>
     <div class="actions">
       <button class="btn ghost" id="prCancel">Cancel</button>
-      <button class="btn ghost" id="prClear">Use default</button>
+      <button class="btn ghost" id="prClear">${bracket === 'dc' ? 'As the last round' : 'Use default'}</button>
       <button class="btn primary" id="prSave">Save</button>
     </div>`, root => {
     let sel = cur;
@@ -202,7 +205,8 @@ function mapsTitleOf(bracket, round) {
     : (bracket === 'qw' || bracket === 'ql' || elimPlanT()) ? roundKeyLabel(bracket, round) : bracket.toUpperCase() + ' round ' + round;
 }
 function editMaps(bracket, round, bo) {
-  const existing = mapsFor(bracket, round);
+  // the deciders' own maps (decision 97): with none they play the last round's, so that is not copied in
+  const existing = bracket === 'dc' ? ((T.maps && T.maps['dc:1']) || []) : mapsFor(bracket, round);
   const roundMatches = T.matches.filter(m => m.bracket === bracket && m.round === round);
   // Before the start: the length the preview shows for the round (its per-round Bo when set on the
   // Bracket tab, decision 72), else the plan's.
@@ -225,6 +229,7 @@ function editMaps(bracket, round, bo) {
   modal(`
     <h3>Maps \u2014 ${esc(mapsTitleOf(bracket, round))}</h3>
     <p class="muted small">Pick a map from the database for each game of the series (Bo${maxBo}). ${T.veto && T.veto.enabled ? 'Note: if map vetoes are enabled, captains pick the maps per match — this round pool is a fallback.' : 'Everyone in this round plays these maps.'}</p>
+    ${bracket === 'dc' ? '<p class="muted small">Leave them all on none and the deciders play the last round\u2019s maps.</p>' : ''}
     ${selects.join('')}
     <div class="actions">
       <button class="btn ghost" id="mCancel">Cancel</button>
@@ -910,9 +915,12 @@ function projectedRoundKeys() {
   const real = [], seen = {};
   for (const m of (T.matches || [])) {
     if (m.bracket === 'ffa') continue;
-    const k = m.bracket + ':' + m.round;
+    // every decider for a Swiss final plays the one set of maps, 'dc:1' (lib/match poolRoundKey)
+    const k = m.bracket + ':' + (m.bracket === 'dc' ? 1 : m.round);
     if (!seen[k]) { seen[k] = 1; real.push(k); }
   }
+  // ... and they can have their own pool before they are drawn (decision 97)
+  if (real.length && swissDecidersPossible() && !seen['dc:1'] && !seen['gf:1']) { seen['dc:1'] = 1; real.push('dc:1'); }
   // the playoffs of a qualifying bracket can have their pools before they are built (decision 84)
   const epR = elimPlanT();
   if (real.length && epR && !epR.built) for (const k of elimPlayoffKeysT(epR)) if (!seen[k]) { seen[k] = 1; real.push(k); }
@@ -930,6 +938,7 @@ function projectedRoundKeys() {
     const r = swissPlannedRounds(T, n);
     for (let i = 1; i <= r; i++) keys.push('sw:' + i);
     if (!T.plan || T.plan.final !== 0) keys.push('gf:1');
+    if (swissDecidersPossible()) keys.push('dc:1');
     if (swissKnown) return { keys, projected: true, teams: n, known: true };
   } else if (elimPlanT() && n > elimPlanT().cut) {
     // a qualifying bracket, then its playoffs (decision 84)
@@ -2838,6 +2847,18 @@ function drawSwissPreview(el, n, nRounds) {
     mapsLine('gf', 1, col);
     row.appendChild(col);
   }
+  // the deciders for a place in the final (decision 97): maps of their own, or the last round's
+  if (swissDecidersPossible()) {
+    const col = document.createElement('div');
+    col.className = 'bcol';
+    const h = document.createElement('div');
+    h.className = 'bcol-title';
+    h.textContent = 'DECIDERS';
+    h.title = 'Only played if teams finish level on record for a place in the final';
+    col.appendChild(h);
+    mapsLine('dc', 1, col);
+    row.appendChild(col);
+  }
   setup.appendChild(row);
   el.appendChild(setup);
 }
@@ -3704,6 +3725,17 @@ function drawSwissRounds(el) {
   // Deciders for the final (decision 80): under the final, above the rounds - who is level and how
   // it is settled, their maps, the matches in playing order.
   const dcs = T.matches.filter(m => m.bracket === 'dc');
+  // Before they are drawn (decision 97, Nuggets: "i cant do a separate map pool for swiss deciders"):
+  // their maps can be set now, as for a round not started yet. Players see it once some are set.
+  const dcOwn = !!((T.poolAssign || {})['dc:1']) || ((T.maps && T.maps['dc:1']) || []).length > 0;
+  if (!dcs.length && T.status === 'running' && swissDecidersPossible() && !T.matches.some(m => m.bracket === 'gf') && (viewerCanMaps() || dcOwn)) {
+    const sec = document.createElement('div');
+    sec.className = 'panel section swdeciders-plan';
+    sec.innerHTML = '<h2>Deciders <span class="muted small" style="font-weight:400">for the final, if needed</span></h2>'
+      + '<p class="muted small" style="margin:2px 0 0">Played only if teams finish level on record for a place in the final. Set their maps now, or they play the last round\u2019s.</p>';
+    mapsLine('dc', 1, sec);
+    el.prepend(sec);
+  }
   if (dcs.length) {
     const info = swissDecidersHere();
     const sec = document.createElement('div');

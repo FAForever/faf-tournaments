@@ -2065,6 +2065,12 @@ label.cal-toggle {
 /* On a wide screen the overview may grow past the page column, up to the screen's width and centred
    on it (an elimination bracket uses the whole width too), so a five-round stage fits at once. */
 .swgrid-panel { width: max-content; min-width: 100%; max-width: calc(100vw - 68px); position: relative; left: 50%; transform: translateX(-50%); }
+/* With the chat open on the right the page is narrower by the chat's width, so the overview grows to
+   that instead of to the screen: it ran under the chat and off the left edge of the page, where no
+   scrolling reaches (decision 99, Nuggets: "When there are deciders its overlapping /under the chat.
+   Generally its hard to scroll to the sides to see things here"). Below 980px, where the chat is a
+   sheet at the bottom, the page column is wider than either limit and min-width keeps it. */
+body.chat-docked .swgrid-panel { max-width: calc(100vw - var(--pin-w) - 78px); }
 .swgrid { overflow-x: auto; overflow-y: hidden; max-width: 100%; padding: 4px 2px 12px; }
 .swgrid-inner { display: flex; gap: 26px; width: max-content; align-items: stretch; }
 .swcol { display: flex; flex-direction: column; width: 232px; flex: 0 0 auto; }
