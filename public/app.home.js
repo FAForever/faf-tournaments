@@ -1801,7 +1801,7 @@ function drawTournament() {
         </div>
         <div class="headrow-right">
           ${viewerHasRights() ? `<button class="btn ghost small streamer-toggle ${playerViewMode ? 'on' : ''}" id="playerViewToggle" title="Hide organizer &amp; admin controls and browse as a regular player.${hotkeyFor('playerview') ? ' Shortcut: ' + hotkeyFor('playerview') + '.' : ''} Doesn't change your actual permissions.">${playerViewMode ? '\u25C9' : '\u25CB'} View as player</button>` : ''}
-          <button class="btn ghost small streamer-toggle ${showPlayerNames ? 'on' : ''}" id="namesToggle" title="Show each team's players in the bracket instead of the team name.${hotkeyFor('players') ? ' Shortcut: ' + hotkeyFor('players') + '.' : ''} Only affects your own screen.">${showPlayerNames ? '\u25C9' : '\u25CB'} Show players</button>
+          <button class="btn ghost small streamer-toggle ${showPlayerNames ? 'on' : ''}" id="namesToggle" title="Show each team's players instead of the team name.${hotkeyFor('players') ? ' Shortcut: ' + hotkeyFor('players') + '.' : ''} Only affects your own screen.">${showPlayerNames ? '\u25C9' : '\u25CB'} Show players</button>
           <button class="btn ghost small streamer-toggle ${streamerMode ? 'on' : ''}" id="streamerToggle" title="Hide match results and who's eliminated, for on-stream reveals.${hotkeyFor('streamer') ? ' Shortcut: ' + hotkeyFor('streamer') + '.' : ''} Only affects your own screen.">${streamerMode ? '\u25C9' : '\u25CB'} Streamer mode</button>
           <span class="pill ${statusPillClass(T)}"${signupsNotOpenYet(T) ? ' title="Signups open ' + esc(fmtDateTime(T.signupOpensAt)) + '"' : ''}>${esc(statusPillLabel(T))}</span>
         </div>
@@ -2406,14 +2406,15 @@ function fillQueue(el, matches, withReport) {
     if (m.bracket === 'ffa') {
       const names = m.entrants.map(id => {
         const won = m.winners && m.winners.indexOf(id) >= 0;
-        return `<span class="${won ? 'qwin' : ''}">${esc(teamName(id))}</span>`;
+        return `<span class="${won ? 'qwin' : ''}"${bracketLabelTitle(id)}>${esc(bracketLabel(id))}</span>`;
       }).join('<span class="qvs">·</span>');
       inner += `<span class="qteams">${names}</span>`;
     } else {
       const w1 = m.winner && m.winner === m.team1, w2 = m.winner && m.winner === m.team2;
+      // the team's players instead of its name while "Show players" is on (decision 92)
       inner += `<span class="qteams">
-        <span class="${w1 ? 'qwin' : ''}">${esc(teamName(m.team1) || 'TBD')}</span><span class="qvs">VS</span>
-        <span class="${w2 ? 'qwin' : ''}">${esc(teamName(m.team2) || 'TBD')}</span></span>`;
+        <span class="${w1 ? 'qwin' : ''}"${bracketLabelTitle(m.team1)}>${esc(bracketLabel(m.team1) || 'TBD')}</span><span class="qvs">VS</span>
+        <span class="${w2 ? 'qwin' : ''}"${bracketLabelTitle(m.team2)}>${esc(bracketLabel(m.team2) || 'TBD')}</span></span>`;
       if (m.score1 != null) inner += `<span class="qscore">${m.score1} — ${m.score2}</span>`;
       if (m.status === 'live') inner += `<span class="livechip">LIVE</span>`;
       // Picks and bans still to do (decision 90): the map veto, or factions a player still owes.

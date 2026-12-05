@@ -355,6 +355,12 @@ function bracketLabel(tid) {
   }).filter(Boolean);
   return names.length ? names.join(', ') : teamName(tid);
 }
+// The title for an element that prints bracketLabel (decision 92): while players are shown, the
+// team's name, so pointing at them still says which team it is. Nothing otherwise.
+function bracketLabelTitle(tid) {
+  const nm = showPlayerNames ? teamName(tid) : null;
+  return nm ? ' title="' + esc(nm) + '"' : '';
+}
 
 // Vetoes tab: who the page follows - 'all', 'mine', 't:<teamId>' or 'p:<playerId>' - remembered per
 // tournament. Someone playing starts on their own matches, everyone else on all of them; the old
@@ -3677,7 +3683,7 @@ function drawSwissRounds(el) {
       const byeRec = (bm.round > 1) ? (swissRecordsBefore(bm.round)[bm.team1] || null) : null;
       d.innerHTML = `<span class="qround">BYE</span>`
         + (byeRec ? `<span class="qrec" title="Record brought into this round">${esc(byeRec.w + '-' + byeRec.l)}</span>` : '')
-        + `<span class="qteams">${esc(teamName(bm.team1))}</span><span class="qscore muted">free win</span>`;
+        + `<span class="qteams"${bracketLabelTitle(bm.team1)}>${esc(bracketLabel(bm.team1))}</span><span class="qscore muted">free win</span>`;
       q.appendChild(d);
     }
     el.appendChild(sec);
@@ -3746,11 +3752,11 @@ function drawFfaRounds(el) {
         <ul>${list.map(id => {
           if (pointsMode) {
             const pts = m.status === 'done' && m.points ? m.points[id] : null;
-            return `<li><span>${esc(teamName(id))}</span>${pts != null ? '<span class="mono small" style="color:var(--amber)">' + pts + ' pts</span>' : ''}</li>`;
+            return `<li><span${bracketLabelTitle(id)}>${esc(bracketLabel(id))}</span>${pts != null ? '<span class="mono small" style="color:var(--amber)">' + pts + ' pts</span>' : ''}</li>`;
           }
           const won = m.winners && m.winners.indexOf(id) >= 0;
           const cls = m.status === 'done' ? (won ? 'won' : 'lost') : '';
-          return `<li class="${cls}"><span>${esc(teamName(id))}</span>${won ? '<span class="mono small">' + (m.isFinal ? 'CHAMPION' : 'ADV') + '</span>' : ''}</li>`;
+          return `<li class="${cls}"><span${bracketLabelTitle(id)}>${esc(bracketLabel(id))}</span>${won ? '<span class="mono small">' + (m.isFinal ? 'CHAMPION' : 'ADV') + '</span>' : ''}</li>`;
         }).join('')}</ul>
         ${!T.imported && ((m.status === 'ready' && canReportMatch(m)) || (m.status === 'done' && viewerIsAdmin())) ? `<div style="margin-top:10px;text-align:right"><button class="btn ${m.status === 'ready' ? 'amber' : 'ghost'} small">${m.status === 'ready' ? 'Report result' : 'Correct'}</button></div>` : ''}`;
       const btn = card.querySelector('button');

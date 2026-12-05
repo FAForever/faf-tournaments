@@ -361,7 +361,7 @@ function swissStandingsHTML(title) {
     ${byBeaten ? `<p class="muted small" style="margin:-4px 0 10px">${esc(swissTiebreakText('beaten'))}</p>` : ''}
     <table><thead><tr><th>#</th><th>Team</th><th>W</th><th>L</th>${byBeaten ? '<th title="Sum of the Swiss scores (wins) of the opponents this player beat">Beaten opp.</th>' : ''}<th>Game diff</th>${head}</tr></thead><tbody>
     ${rows.map((r, i) => `<tr class="${r.state === 'eliminated' ? 'row-out' : ''} ${i === 0 ? 'rank1' : i === 1 ? 'rank2' : i === 2 ? 'rank3' : ''}">
-      <td class="mono">${i + 1}</td><td>${esc(teamName(r.id))}${T.championTeamId === r.id ? ' 🏆' : ''}</td>
+      <td class="mono">${i + 1}</td><td${bracketLabelTitle(r.id)}>${esc(bracketLabel(r.id))}${T.championTeamId === r.id ? ' \u{1F3C6}' : ''}</td>
       <td class="mono">${r.w}</td><td class="mono">${r.l}</td>${byBeaten ? `<td class="mono">${sbOf(r.id)}</td>` : ''}<td class="mono">${r.gd > 0 ? '+' : ''}${r.gd}</td>${stateCell(r)}</tr>`).join('')}
     </tbody></table></div>`;
 }
@@ -378,7 +378,7 @@ function drawStandingsRest(el) {
     el.innerHTML = `<div class="panel section"><h2>Points <span class="h2-strong">Standings</span></h2>
       <table><thead><tr><th>#</th><th>${T.teamSize === 1 ? 'Player' : 'Team'}</th><th>Points</th><th></th></tr></thead><tbody>
       ${rows.map((team, i) => `<tr class="${i === 0 ? 'rank1' : i === 1 ? 'rank2' : i === 2 ? 'rank3' : ''}">
-        <td class="mono">${i + 1}</td><td>${esc(team.name)}${T.championTeamId === team.id ? ' \ud83c\udfc6' : ''}</td>
+        <td class="mono">${i + 1}</td><td${bracketLabelTitle(team.id)}>${esc(bracketLabel(team.id))}${T.championTeamId === team.id ? ' \ud83c\udfc6' : ''}</td>
         <td class="mono">${tot[team.id]}</td>
         <td class="small muted">${team.out ? 'Cut after round ' + team.out.round : ''}</td></tr>`).join('')}
       </tbody></table></div>`;
@@ -448,7 +448,7 @@ function eliminationPlacingsTable(teams, champ, division) {
       team.out.bracket === 'gf' || /^(Playoffs )?final$/i.test(roundKeyLabel(team.out.bracket, team.out.round, division)) ? 'Lost the final' :
       outInText(roundKeyLabel(team.out.bracket, team.out.round, division)));
     return `<tr class="${label === '1' ? 'rank1' : label === '2' ? 'rank2' : (label === '3' ? 'rank3' : '')}">
-      <td class="mono">${label}</td><td>${esc(team.name)}</td><td class="small muted">${esc(note)}</td></tr>`;
+      <td class="mono">${label}</td><td${bracketLabelTitle(team.id)}>${esc(bracketLabel(team.id))}</td><td class="small muted">${esc(note)}</td></tr>`;
   }).join('');
   return `<table><thead><tr><th>Place</th><th>${T.teamSize === 1 ? 'Player' : 'Team'}</th><th>Result</th></tr></thead>
     <tbody>${html}</tbody></table>`;
