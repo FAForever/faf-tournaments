@@ -2356,8 +2356,11 @@ async function mountChat(host, room, label, opts) {
       // Only the poll asks for what is newer than the last message; a full load asks for the
       // whole room. A full load used to send `since` too, got nothing back and emptied the
       // panel - which is what deleting (or muting) from it did.
+      // The poll asks from one millisecond before the newest message it has, so a message posted in
+      // that same millisecond (two people at once) is not skipped; what it gets back twice is dropped
+      // below by its id.
       const since = incremental ? inst.since : 0;
-      const r = await api('/api/t/' + T.id + '/chat_read?room=' + encodeURIComponent(room) + (since ? '&since=' + since : '') + (tok ? '&token=' + encodeURIComponent(tok) : ''));
+      const r = await api('/api/t/' + T.id + '/chat_read?room=' + encodeURIComponent(room) + (since ? '&since=' + (since - 1) : '') + (tok ? '&token=' + encodeURIComponent(tok) : ''));
       if (inst.dead) return;
       if (r.muted) note.textContent = 'You are muted by an organizer — you can read but not post.';
       // A message was deleted since this panel last loaded the room. The poll only ever sees
@@ -2370,9 +2373,18 @@ async function mountChat(host, room, label, opts) {
         inst.since = incoming.length ? incoming[incoming.length - 1].at : 0;
         renderChatMessages(logEl, inst.msgs);
       } else if (incoming.length) {
-        inst.msgs = inst.msgs.concat(incoming);
-        inst.since = inst.msgs[inst.msgs.length - 1].at;
-        renderChatMessages(logEl, inst.msgs);
+        // Only what this panel does not have yet (decision 91). Two polls can be in flight at once -
+        // the one after you send, the 3.5 s timer, the one when a hidden browser tab comes back - and
+        // both came back with the new message, so it was added twice: your own message showed twice
+        // until the page was reloaded.
+        const key = x => x.id || (x.at + '|' + x.who + '|' + x.text);
+        const have = new Set(inst.msgs.map(key));
+        const fresh = incoming.filter(x => !have.has(key(x)));
+        if (fresh.length) {
+          inst.msgs = inst.msgs.concat(fresh).sort((a, b) => a.at - b.at);
+          inst.since = inst.msgs[inst.msgs.length - 1].at;
+          renderChatMessages(logEl, inst.msgs);
+        }
       }
       // Reading the room clears its unread server-side, but the badges come from the cached
       // tournament view, and the poll deliberately doesn't redraw while you're in chat. Clear
