@@ -383,7 +383,7 @@ function predRecordsListHTML(stage, picks, marks, editable) {
       : choices.map(rc => '<button type="button" class="pred-rc' + (picks[tm.id] === rc ? ' on' : '') + '" data-prec="' + esc(tm.id) + '" data-rc="' + esc(rc) + '"' + (editable ? '' : ' disabled') + '>' + esc(rc) + '</button>').join('');
     h += '<div class="pred-recrow' + (mk === 1 ? ' ok' : mk === 0 ? ' no' : '') + '"><span class="seedtag">' + (tm.seed || '') + '</span><span class="pr-name"' + bracketLabelTitle(tm.id) + '>' + esc(bracketLabel(tm.id)) + '</span>'
       + '<span class="pred-rec">' + btns + '</span>'
-      + '<span class="pr-now muted small">' + (a ? (fin ? 'went ' + esc(now) : 'now ' + esc(now)) : '') + '</span>'
+      + '<span class="pr-now muted small">' + (a ? (a.st === 'withdrawn' ? 'withdrew ' + esc(now) : fin ? 'went ' + esc(now) : 'now ' + esc(now)) : '') + '</span>'
       + (mk === 1 ? '<span class="pred-mark ok">\u2713</span>' : mk === 0 ? '<span class="pred-mark no">\u2717</span>' : '<span class="pred-mark"></span>') + '</div>';
   }
   return h + '</div>';

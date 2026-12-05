@@ -1992,7 +1992,7 @@ function drawTeams(el, opts) {
       : (which === '0' ? T.teams.filter(x => !((x.division || 0) >= 1 && (x.division || 0) <= T.divisions)) : divisionTeamsOf(parseInt(which, 10)));
     for (const team of inGrid.slice().sort((a, b) => a.seed - b.seed)) {
       const card = document.createElement('div');
-      card.className = 'teamcard' + ((team.eliminated && !streamerMode) ? ' elim' : '');
+      card.className = 'teamcard' + (((team.eliminated && !streamerMode) || team.withdrawn) ? ' elim' : '');
 
       // imported tournaments have no individual players/ratings — just show the team name
       if (T.imported) {
@@ -2005,15 +2005,19 @@ function drawTeams(el, opts) {
       const openSlots = (T.status === 'draft' || T.status === 'signup') ? Math.max(0, T.teamSize - team.playerIds.length) : 0;
       const total = team.playerIds.reduce((sum, pid) => sum + (ratingOf(pid) || 0), 0);
       const canRename = admin || !!(T.viewer && T.viewer.teamId === team.id && T.teamSize > 1 && !team.captainRenamed);
-      card.innerHTML = `<h3><span>${esc(team.name)}</span><span class="seedtag">SEED ${shownSeed(team)}</span>${canRename ? '<button class="btn ghost small" data-rename="' + team.id + '" style="margin-left:6px">Rename</button>' : ''}</h3>
+      // taking a team out of a running Swiss (decision 94): the organizer, while its Swiss is on
+      const canWithdraw = admin && T.status === 'running' && T.bracketType === 'swiss' && T.competition === 'team' && !team.withdrawn && swissOnFor(team);
+      card.innerHTML = `<h3><span>${esc(team.name)}${team.withdrawn ? ' <span class="tc-out" title="' + esc('Withdrawn from the Swiss after round ' + (team.withdrawn.round || 0)) + '">WITHDRAWN</span>' : ''}</span><span class="seedtag">SEED ${shownSeed(team)}</span>${canRename ? '<button class="btn ghost small" data-rename="' + team.id + '" style="margin-left:6px">Rename</button>' : ''}</h3>
         <ul>${team.playerIds.map(pid => {
           const r = ratingOf(pid);
           return `<li style="display:flex;justify-content:space-between;gap:8px"><span>${esc(playerName(pid))}${pid === team.captainId && T.teamSize > 1 ? '<span class="captag">CAPTAIN</span>' : ''}</span>${anyRatings ? '<span class="mono muted">' + (r != null ? r : '\u2014') + '</span>' : ''}</li>`;
         }).join('')}${
           Array(openSlots).fill('<li class="openslot">\u2014 open \u2014</li>').join('')}</ul>${
-        anyRatings ? '<div class="teamtotal"><span>TOTAL</span><span class="mono' + (T.maxTeamRating != null && total > T.maxTeamRating ? ' warn' : '') + '">' + total + (T.maxTeamRating != null ? ' / ' + T.maxTeamRating : '') + '</span></div>' : ''}`;
+        anyRatings ? '<div class="teamtotal"><span>TOTAL</span><span class="mono' + (T.maxTeamRating != null && total > T.maxTeamRating ? ' warn' : '') + '">' + total + (T.maxTeamRating != null ? ' / ' + T.maxTeamRating : '') + '</span></div>' : ''}${
+        canWithdraw ? '<div class="tc-actions"><button class="btn ghost small tc-withdraw" data-withdraw="' + team.id + '" title="It plays no more rounds of the Swiss">Withdraw</button></div>' : ''}`;
       tg.appendChild(card);
     }
+    tg.querySelectorAll('[data-withdraw]').forEach(b => b.onclick = () => openWithdraw(b.dataset.withdraw));
     tg.querySelectorAll('[data-rename]').forEach(b => b.onclick = async () => {
       const tm = T.teams.find(x => x.id === b.dataset.rename);
       const name = prompt('New team name:', tm ? tm.name : '');
@@ -2056,6 +2060,35 @@ function drawTeams(el, opts) {
     try { await api('/api/t/' + T.id + '/phase', { action: 'reopen_signups', admin: adminToken() }); await refresh(); }
     catch (e) { toast(e.message, true); }
   };
+}
+
+// The Swiss of a team's division has started and nothing after it (a final, deciders, playoffs)
+// exists yet (decision 94).
+function swissOnFor(tm) {
+  const d = (tm && tm.division) || 0;
+  const ms = (T.matches || []).filter(m => (m.division || 0) === d);
+  return ms.some(m => m.bracket === 'sw') && !ms.some(m => m.bracket !== 'sw');
+}
+// Withdraw a team from the Swiss (decision 94): "mark a team as forfeit because they didnt show up".
+// It plays no more rounds; its match still open is a win by forfeit for the opponent.
+function openWithdraw(teamId) {
+  const tm = T.teams.find(x => x.id === teamId);
+  if (!tm) return;
+  const open = (T.matches || []).find(m => m.bracket === 'sw' && (m.team1 === tm.id || m.team2 === tm.id)
+    && (m.status === 'ready' || m.status === 'live' || m.status === 'waiting') && m.team1 && m.team2 && m.team1 !== 'BYE' && m.team2 !== 'BYE');
+  const opp = open ? (open.team1 === tm.id ? open.team2 : open.team1) : null;
+  modal(`<h3>Withdraw ${esc(tm.name)}?</h3>
+    <p>It plays no more rounds of the Swiss.${opp ? ' Its round ' + open.round + ' match is a win by forfeit for <strong>' + esc(teamName(opp)) + '</strong>.' : ''}</p>
+    <p class="muted small">Its results so far stay in the standings, at the bottom. This cannot be undone.</p>
+    <div class="actions"><button class="btn ghost" id="wdCancel">Cancel</button><button class="btn danger" id="wdGo">Withdraw ${esc(tm.name)}</button></div>`, root => {
+    root.querySelector('#wdCancel').onclick = closeModal;
+    const go = root.querySelector('#wdGo');
+    go.onclick = async () => {
+      go.disabled = true;
+      try { await api('/api/t/' + T.id + '/swiss_withdraw', { teamId: tm.id, admin: adminToken() }); closeModal(); toast(tm.name + ' withdrawn'); await refresh(); }
+      catch (e) { go.disabled = false; toast(e.message, true); }
+    };
+  });
 }
 
 // ----- start-bracket config -----

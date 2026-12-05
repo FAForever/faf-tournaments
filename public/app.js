@@ -1544,6 +1544,8 @@ function swissTable(t) {
       else if (quota && r.played >= quota) r.state = 'done';
     } else if (quota && r.played >= quota) r.state = 'done';
   }
+  // taken out by an organizer (decision 94): no more rounds, at the bottom of the table
+  for (const team of (t.teams || [])) if (team.withdrawn && S[team.id]) S[team.id].state = 'withdrawn';
   // The server sends the table in its own order (T.swissOrder) - that is the order the cut and the
   // playoff seeds come from, and its tiebreak can include a seeded coin flip this page cannot
   // repeat. The local sort is only a fallback for a view that does not carry the order.

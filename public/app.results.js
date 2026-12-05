@@ -329,6 +329,7 @@ function swissStandingsHTML(title) {
   // "2-1" is only readable if you also know that 3 wins is the finish line.
   const stateCell = r => {
     if (!cuts.on) return '';
+    if (r.state === 'withdrawn') return '<td><span class="pill">Withdrawn</span></td>';
     if (r.state === 'advanced') return '<td><span class="pill live">Qualified</span></td>';
     if (r.state === 'eliminated') return '<td><span class="pill">Eliminated</span></td>';
     const need = [];
@@ -360,8 +361,8 @@ function swissStandingsHTML(title) {
     ${note.length ? `<p class="muted small" style="margin:-4px 0 10px">${esc(note.join(' \u00b7 '))}</p>` : ''}
     ${byBeaten ? `<p class="muted small" style="margin:-4px 0 10px">${esc(swissTiebreakText('beaten'))}</p>` : ''}
     <table><thead><tr><th>#</th><th>Team</th><th>W</th><th>L</th>${byBeaten ? '<th title="Sum of the Swiss scores (wins) of the opponents this player beat">Beaten opp.</th>' : ''}<th>Game diff</th>${head}</tr></thead><tbody>
-    ${rows.map((r, i) => `<tr class="${r.state === 'eliminated' ? 'row-out' : ''} ${i === 0 ? 'rank1' : i === 1 ? 'rank2' : i === 2 ? 'rank3' : ''}">
-      <td class="mono">${i + 1}</td><td${bracketLabelTitle(r.id)}>${esc(bracketLabel(r.id))}${T.championTeamId === r.id ? ' \u{1F3C6}' : ''}</td>
+    ${rows.map((r, i) => `<tr class="${r.state === 'eliminated' || r.state === 'withdrawn' ? 'row-out' : ''} ${i === 0 ? 'rank1' : i === 1 ? 'rank2' : i === 2 ? 'rank3' : ''}"${r.state === 'withdrawn' ? ' data-withdrawn="1"' : ''}>
+      <td class="mono">${i + 1}</td><td${bracketLabelTitle(r.id)}>${esc(bracketLabel(r.id))}${T.championTeamId === r.id ? ' \u{1F3C6}' : ''}${r.state === 'withdrawn' && !cuts.on ? ' <span class="pill">Withdrawn</span>' : ''}</td>
       <td class="mono">${r.w}</td><td class="mono">${r.l}</td>${byBeaten ? `<td class="mono">${sbOf(r.id)}</td>` : ''}<td class="mono">${r.gd > 0 ? '+' : ''}${r.gd}</td>${stateCell(r)}</tr>`).join('')}
     </tbody></table></div>`;
 }

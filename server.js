@@ -42,7 +42,7 @@ const { swissPairRound, swissAfterReport, swissStandings,
         swissTiebreakMode, swissTiebreakValues,
         swissRound1Open, swissSetRound1, swissShuffleRound1,
         swissDivisionChampion, swissDeciderInfo, swissMatchStarted,
-        swissDivisionView, swissSetRound, swissSuggestRound } = require('./lib/swiss');
+        swissDivisionView, swissSetRound, swissSuggestRound, swissTakeBackByes } = require('./lib/swiss');
 const { ffaCreateRound, ffaAfterReport, ffaRank } = require('./lib/ffa');
 // Team formation and map lookups.
 const { buildDraft, finishDraftIfDone, finalizeOpenTeams, formTeamsGrouped,
@@ -56,13 +56,15 @@ const CAPVOTE = require('./lib/capvote');
 // A result in a fast-pairing Swiss first takes back a repeat the old fast pairing made (decision 62).
 // Deciders for a Swiss final drawn by this result go in the log, with who plays them and why (decision 80),
 // and so does a rematch in a round it drew (only when no round without one exists, decision 81).
-require('./lib/match').setHooks({ swissAfterReport: t => {
+// A team withdrawn without a match to forfeit moves the Swiss on the same way (decision 94).
+function swissMoveOn(t) {
   dropFastRepeats(t);
   const had = new Set((t.matches || []).filter(m => m.bracket === 'dc' || m.bracket === 'sw').map(m => m.id));
   swissAfterReport(t);
   logNewDeciders(t, had);
   logForcedRematches(t, had);
-} });
+}
+require('./lib/match').setHooks({ swissAfterReport: swissMoveOn });
 require('./lib/swiss').setSwissHooks({ openStagePicks, removedMatches: tidyRemovedMatches });
 // A qualifying bracket that has played down to its last N builds their playoffs (decision 84).
 require('./lib/match').setHooks({ afterFinalize: (t) => { buildElimPlayoffs(t); autoStopIfReached(t); PRED.stampLocks(t, PRED_CTX); } });
@@ -1699,7 +1701,7 @@ function qualifyingTeamIds(child, rule) {
   if (r.type === 'points') {
     const min = Number(r.n) || 0;
     if (child.bracketType === 'swiss') {
-      try { return (swissStandings(child) || []).filter(x => (x.wins || 0) >= min).map(x => x.teamId).filter(Boolean); }
+      try { return (swissStandings(child) || []).filter(x => x.state !== 'withdrawn' && (x.wins || 0) >= min).map(x => x.teamId).filter(Boolean); }
       catch (e) { return []; }
     }
     if (child.competition === 'ffa') {
@@ -2979,6 +2981,8 @@ function publicView(t) {
       invites: (x.invites || []).map(iv => ({ playerId: iv.playerId, name: iv.name, at: iv.at || 0 })),
       eliminated: x.eliminated || false,
       out: x.out || null,
+      // taken out of the Swiss by an organizer (decision 94): after how many rounds
+      withdrawn: x.withdrawn ? { round: x.withdrawn.round || 0, at: x.withdrawn.at || 0 } : null,
       finalRank: x.finalRank || null
     })),
     // the winners added by hand for the Hall of Fame (decision 60), on an imported tournament only
@@ -6915,6 +6919,48 @@ async function handleAPI(req, res, url) {
       if (val !== null && other !== null) evaluate(t, m);
       saveDB();
       return json(res, 200, { ok: true });
+    }
+
+    // ===== a team withdrawn from a Swiss (decision 94) =====
+    // "Is there a way in swiss to mark a team as forfeit because they didnt show up?" It plays no
+    // more rounds: its match still open is a forfeit win for the opponent, the pairing leaves it out
+    // from then on (fast pairing too), and its results stay, at the bottom of the table, marked. It is
+    // never a finalist, a champion or in the playoffs. There is no way back.
+    if (sub === 'swiss_withdraw') {
+      if (!canOrganize(t, req, b)) return json(res, 403, { error: 'Organizer rights required' });
+      if (t.bracketType !== 'swiss' || t.competition !== 'team' || t.status !== 'running') return bad(res, 'Only a team in a running Swiss can be withdrawn');
+      const tm = teamById(t, b.teamId);
+      if (!tm) return bad(res, 'Team not found');
+      if (tm.withdrawn) return bad(res, tm.name + ' has already withdrawn');
+      const v = divisionsOn(t) ? swissDivisionView(t, tm.division || 0) : t;
+      if (!(v.matches || []).some(m => m.bracket === 'sw')) return bad(res, 'The Swiss has not started');
+      if (swissStageDone(v) || v.matches.some(m => m.bracket !== 'sw')) {
+        return bad(res, 'The Swiss is over for ' + tm.name + '. A match after it is settled on the match: Report, then mark it as a forfeit.');
+      }
+      const open = t.matches.filter(m => m.bracket === 'sw' && (m.team1 === tm.id || m.team2 === tm.id)
+        && (m.status === 'ready' || m.status === 'live' || m.status === 'waiting') && m.team1 && m.team2 && m.team1 !== 'BYE' && m.team2 !== 'BYE');
+      tm.withdrawn = { at: Date.now(), by: actorOf(req, b.admin).name, round: 0 };
+      // fast pairing: a bye of a round under way that no longer needs one goes back, its team plays
+      const back = swissTakeBackByes(t).map(m => tTeamName(t, m.team1 !== 'BYE' ? m.team1 : m.team2) + ' (round ' + m.round + ')');
+      const won = [];
+      for (const m of open) {
+        const opp = m.team1 === tm.id ? m.team2 : m.team1;
+        const maxW = Math.ceil(m.bo / 2);
+        m.forfeit = tm.id;
+        m.pendingReport = null;
+        won.push(tTeamName(t, opp) + ' (round ' + m.round + ')');
+        // the pairing runs from here, with the team already out of it
+        finalizeMatch(t, m, m.team1 === tm.id ? -1 : maxW, m.team1 === tm.id ? maxW : -1, opp);
+      }
+      if (!open.length || back.length) swissMoveOn(t);
+      const rec = swissRecord(t)[tm.id];
+      tm.withdrawn.round = rec ? rec.played : 0;
+      audit(req, 'team_withdrawn', { tournamentId: t.id, tournamentName: t.name, token: b.admin,
+        detail: tm.name + ' withdrew from the Swiss after round ' + tm.withdrawn.round + (won.length ? '; a win by forfeit for ' + won.join(', ') : '')
+          + (back.length ? '; the bye of ' + back.join(', ') + ' was no longer needed and was taken back' : '') + '. It plays no more rounds.' });
+      PRED.stampLocks(t, PRED_CTX);
+      saveDB();
+      return json(res, 200, { ok: true, forfeits: won.length });
     }
 
     // ===== opponent picking =====

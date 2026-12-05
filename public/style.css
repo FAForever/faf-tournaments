@@ -308,6 +308,10 @@ tbody tr:hover { background: #ffffff05; }
 .teamcard ul { margin: 0; padding: 0; list-style: none; }
 .teamcard li { padding: 3px 0; font-size: 14px; }
 .captag { font-family: var(--mono); font-size: 10px; color: var(--amber); letter-spacing: 1px; margin-left: 6px; }
+/* a team withdrawn from a Swiss (decision 94), and the organizer's button for it */
+.tc-out { font-family: var(--mono); font-size: 10px; color: var(--red); letter-spacing: 1px; margin-left: 6px; }
+.teamcard .tc-actions { margin-top: 8px; display: flex; justify-content: flex-end; }
+.teamcard .tc-withdraw:hover { color: var(--red); border-color: var(--red); }
 
 /* draft */
 .draft-turn {
@@ -450,6 +454,10 @@ tbody tr:hover { background: #ffffff05; }
 .vm-thumb.dim { opacity: .45; filter: grayscale(.6); }
 .veto-map.vm-card .vm-name { max-width: 110px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .veto-map.banned .vm-name { text-decoration: line-through; }
+/* a map to ban or pick with its Preview under it (decision 93): the preview chooses nothing */
+.vm-slot { display: inline-flex; flex-direction: column; gap: 3px; }
+.vm-peek { font: inherit; font-size: 11px; color: var(--muted); background: transparent; border: 1px solid var(--line-solid); border-radius: 3px; padding: 2px 6px; cursor: pointer; }
+.vm-peek:hover, .vm-peek:focus-visible { color: var(--amber); border-color: var(--amber); }
 .invchip { font-family: var(--mono); font-size: 10px; letter-spacing: 1px; text-transform: uppercase; border-radius: 3px; padding: 1px 6px; margin-left: 6px; vertical-align: middle; }
 .invchip.accepted { color: var(--green); border: 1px solid #2f6b45; background: #12331f; }
 .invchip.declined { color: #ff6369; border: 1px solid #e5484d66; background: #3a181a80; }
@@ -2073,6 +2081,7 @@ label.cal-toggle {
 .swresult { border: 1px solid var(--line-solid); border-radius: 4px; background: var(--panel2); padding: 6px 10px 8px; }
 .swresult.q { border-color: #6fcf8e8c; background: #6fcf8e17; }
 .swresult.e { border-color: #e2564a8c; background: #e2564a17; }
+.swresult.w { border-style: dashed; opacity: .75; }
 .swresult-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; margin-bottom: 4px; }
 .swres-label { font-family: var(--display); font-size: 11px; letter-spacing: 1.5px; text-transform: uppercase; color: var(--muted); }
 .swresult.q .swres-label { color: var(--green); }
