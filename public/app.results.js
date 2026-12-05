@@ -364,7 +364,9 @@ function swissStandingsHTML(title) {
   // with divisions each division's own (decision 87): "King playoff standings"
   const playoffHTML = inField.length
     ? `<div class="panel section"><h2>${title ? esc(title) + ' playoff' : 'Playoff'} <span class="h2-strong">Standings</span></h2>${eliminationPlacingsTable(inField)}</div>` : '';
-  return playoffHTML + `<div class="panel section"><h2>${title ? esc(title) : 'Swiss'} <span class="h2-strong">Standings</span></h2>
+  // A final after the Swiss: once it is played, the places it decides come first (decision 100)
+  const finalHTML = (!s2 && T.cfg && T.cfg.final) ? swissFinalPlacesHTML(title, rows) : '';
+  return playoffHTML + finalHTML + `<div class="panel section"><h2>${title ? esc(title) : 'Swiss'} <span class="h2-strong">Standings</span></h2>
     ${note.length ? `<p class="muted small" style="margin:-4px 0 10px">${esc(note.join(' \u00b7 '))}</p>` : ''}
     ${byBeaten ? `<p class="muted small" style="margin:-4px 0 10px">${esc(swissTiebreakText('beaten'))}</p>` : ''}
     <table><thead><tr><th>#</th><th>Team</th><th>W</th><th>L</th>${byBeaten ? '<th title="Sum of the Swiss scores (wins) of the opponents this player beat">Beaten opp.</th>' : ''}<th>Game diff</th>${head}</tr></thead><tbody>
@@ -372,6 +374,38 @@ function swissStandingsHTML(title) {
       <td class="mono">${i + 1}</td><td${bracketLabelTitle(r.id)}>${esc(bracketLabel(r.id))}${T.championTeamId === r.id ? ' \u{1F3C6}' : ''}${r.state === 'withdrawn' && !cuts.on ? ' <span class="pill">Withdrawn</span>' : ''}</td>
       <td class="mono">${r.w}</td><td class="mono">${r.l}</td>${byBeaten ? `<td class="mono">${sbOf(r.id)}</td>` : ''}<td class="mono">${r.gd > 0 ? '+' : ''}${r.gd}</td>${stateCell(r)}</tr>`).join('')}
     </tbody></table></div>`;
+}
+// The places after a Swiss with a final, once the final is played (decision 100, Nuggets: "the tourney
+// is now over, but i cant actually see 2nd place and so on anyhwere! The standings are only from
+// swiss...."): its winner, its loser, the teams that played deciders for a place in it by how far they
+// got (a later loss places higher), then everyone else in the order of the Swiss table. Teams out at
+// the same point keep the table's order between them. `rows`: the Swiss table (swissTable).
+function swissFinalPlacesHTML(title, rows) {
+  const gf = (T.matches || []).find(m => m.bracket === 'gf');
+  if (!gf || gf.status !== 'done' || !gf.winner || !gf.loser || gf.winner === 'BYE' || gf.loser === 'BYE') return '';
+  const lost = {};   // the last decider round each team lost
+  for (const m of (T.matches || [])) {
+    if (m.bracket === 'dc' && m.status === 'done' && m.loser && m.loser !== 'BYE') lost[m.loser] = Math.max(lost[m.loser] || 0, m.round || 1);
+  }
+  const ids = rows.map(r => r.id);
+  const rec = {};
+  for (const r of rows) rec[r.id] = r;
+  const rest = ids.filter(id => id !== gf.winner && id !== gf.loser);
+  const list = [gf.winner, gf.loser]
+    .concat(rest.filter(id => lost[id]).sort((a, b) => lost[b] - lost[a] || ids.indexOf(a) - ids.indexOf(b)))
+    .concat(rest.filter(id => !lost[id]));
+  const result = id => {
+    if (id === gf.winner) return '\u{1F3C6} Champion';
+    if (id === gf.loser) return 'Lost the final';
+    if (lost[id]) return 'Lost in the deciders' + (lost[id] > 1 ? ' (decider ' + lost[id] + ')' : '');
+    const r = rec[id];
+    if (r && r.state === 'withdrawn') return 'Withdrew';
+    return r ? r.w + '-' + r.l + ' in the Swiss' : '';
+  };
+  const body = list.map((id, i) => `<tr class="${i === 0 ? 'rank1' : i === 1 ? 'rank2' : i === 2 ? 'rank3' : ''}${rec[id] && rec[id].state === 'withdrawn' ? ' row-out' : ''}">
+    <td class="mono">${i + 1}</td><td${bracketLabelTitle(id)}>${esc(bracketLabel(id))}</td><td class="small muted">${esc(result(id))}</td></tr>`).join('');
+  return `<div class="panel section swfinal-places"><h2>${title ? esc(title) + ' final' : 'Final'} <span class="h2-strong">Standings</span></h2>
+    <table><thead><tr><th>Place</th><th>${T.teamSize === 1 ? 'Player' : 'Team'}</th><th>Result</th></tr></thead><tbody>${body}</tbody></table></div>`;
 }
 function drawStandingsRest(el) {
   if (T.competition === 'ffa' && T.ffaCfg.mode === 'points') {
