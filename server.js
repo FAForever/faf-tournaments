@@ -84,6 +84,10 @@ const DESC_IMG_DIR = process.env.DESC_IMG_DIR || path.join(DATA_DIR, 'desc-image
 const MAX_DESC_IMAGES = 10;
 // FAQ/Rules article images (own directory, relocatable like the others).
 const ARTICLE_IMG_DIR = process.env.ARTICLE_IMG_DIR || path.join(DATA_DIR, 'article-images');
+// Player cards (decision 101): a card picture per player and a small copy of it for the page, in
+// their own directory like the others.
+const CARD_IMG_DIR = process.env.CARD_IMG_DIR || path.join(DATA_DIR, 'card-images');
+const MAX_CARD_THUMB_BYTES = 512 * 1024;
 const PUBLIC_DIR = path.join(__dirname, 'public');
 // Site-wide admin password. Set via ADMIN_PASSWORD environment variable in the
 // Dockhand stack — NOT in this repo, so it is never visible on GitHub.
@@ -2636,6 +2640,45 @@ function deleteArticleImage(fname) {
   try { fs.unlinkSync(path.join(ARTICLE_IMG_DIR, path.basename(fname))); } catch (e) {}
 }
 
+// --- player cards (decision 101, separate directory, see CARD_IMG_DIR) ---
+// The picture as uploaded (up to 5MB) and the small copy the page shows in its lists, made in the
+// browser (up to 512KB). Their names are random, so a card nobody has been shown cannot be found.
+function saveCardImage(dataUrl, maxBytes, small) {
+  const m = /^data:([^;]+);base64,(.+)$/.exec(String(dataUrl || ''));
+  if (!m) throw new Error('Invalid image data');
+  const ext = IMG_EXT[m[1].toLowerCase()];
+  if (!ext) throw new Error('Only image files are allowed (png, jpg, gif, webp, bmp)');
+  const buf = Buffer.from(m[2], 'base64');
+  if (buf.length > maxBytes) throw new Error(small ? 'The small copy of the card exceeds 512KB' : 'The card exceeds 5MB');
+  if (buf.length === 0) throw new Error('Empty image');
+  const fname = 'card_' + uid(12) + (small ? '_s' : '') + '.' + ext;
+  fs.mkdirSync(CARD_IMG_DIR, { recursive: true });
+  fs.writeFileSync(path.join(CARD_IMG_DIR, fname), buf);
+  return fname;
+}
+function deleteCardImage(fname) {
+  if (!fname) return;
+  try { fs.unlinkSync(path.join(CARD_IMG_DIR, path.basename(fname))); } catch (e) {}
+}
+// A card belongs to the PERSON, not the slot: a substitute takes over the slot of the player they
+// replace, id and all (replace_player), and must not inherit that player's card. So it is filed
+// under the FAF account, or the player id for an entry without one.
+function cardKey(p) { return p.fafId ? 'f:' + p.fafId : 'p:' + p.id; }
+// What the page gets: null while they are off; organizers always get the cards, everyone else
+// once the organizers have shown them. By player id, for the players in the tournament now.
+function playerCardsView(t, organizer) {
+  const pc = t.playerCards;
+  if (!pc || !pc.on) return null;
+  const cards = {};
+  if (pc.shown || organizer) {
+    for (const p of (t.players || [])) {
+      const c = !p.pending && pc.cards && pc.cards[cardKey(p)];
+      if (c && c.img) cards[p.id] = { img: '/card-images/' + c.img, thumb: '/card-images/' + (c.thumb || c.img) };
+    }
+  }
+  return { on: 1, shown: pc.shown ? 1 : 0, cards };
+}
+
 // find the pool object by id
 // resolve which pool a match should use: match-specific → round → tournament default (first pool)
 // the map ids available for a match's veto (its pool's maps)
@@ -5157,6 +5200,9 @@ async function handleAPI(req, res, url) {
       // a proposal (decision 59): where it stands and what this viewer may do; the public, the credit
       const propV = proposalView(t, req, organizer);
       if (propV) view.proposal = propV;
+      // player cards (decision 101): absent unless switched on, the cards themselves only once shown
+      const cardsV = playerCardsView(t, organizer);
+      if (cardsV) view.playerCards = cardsV;
       // The pick phase is viewer-specific (it has to say "your pick"), so it is attached here
       // rather than in publicView. Absent entirely when the tournament does not pick opponents.
       // "Your pick" means the viewer's OWN team is on the clock. An organizer still gets the pick
@@ -5323,6 +5369,8 @@ async function handleAPI(req, res, url) {
         // adding the actual winners of an imported tournament (decision 60)
         hofWinners: (t.imported && mayAddImportedWinners(req)) ? 1 : 0
       };
+      // may switch player cards on or off (decision 101), the rule cards_switch applies
+      if (isSiteAdmin(req) || (isDirector(req) && organizer)) view.viewer.cardsSwitch = 1;
       // Hide prep from non-organizers: unpublished maps and unpublished pools.
       // Exception: a map that's already on screen somewhere (in a live veto or a round's
       // map pool) must keep its name, or players would see a raw id.
@@ -7835,6 +7883,70 @@ async function handleAPI(req, res, url) {
       return json(res, 200, { ok: true, count: t.descImages.length });
     }
 
+    // ---- player cards (decision 101) ----
+    // A picture per player on the Standings tab. Off unless a site admin or a global tournament
+    // director switches it on for the tournament; then its organizers upload the cards, which only
+    // organizers see until they show them. Switching off hides them and keeps them.
+    if (sub === 'cards_switch') {
+      if (!(isSiteAdmin(req) || (isDirector(req) && canOrganize(t, req, b)))) return json(res, 403, { error: 'Only site admins and tournament directors can switch player cards on or off' });
+      const on = !!b.on;
+      const pc = t.playerCards = t.playerCards || { on: 0, shown: 0, cards: {} };
+      if (!!pc.on !== on) {
+        pc.on = on ? 1 : 0;
+        tlog(t, req, b.admin, on ? 'switched player cards on' : 'switched player cards off');
+        saveDB();
+      }
+      return json(res, 200, { ok: true });
+    }
+    // A card and its small copy in one request: up to 5MB and 512KB, about 7.7MB as base64, inside
+    // the 8MB this handler reads.
+    if (sub === 'card_upload') {
+      if (!canOrganize(t, req, b)) return json(res, 403, { error: 'Organizer rights required' });
+      const pc = t.playerCards;
+      if (!pc || !pc.on) return bad(res, 'Player cards are switched off for this tournament');
+      const p = (t.players || []).find(x => x.id === String(b.playerId || '') && !x.pending);
+      if (!p) return bad(res, 'That player is not in this tournament');
+      let img = null, thumb = null;
+      try {
+        img = saveCardImage(b.image, MAX_IMG_BYTES, false);
+        if (b.thumb) thumb = saveCardImage(b.thumb, MAX_CARD_THUMB_BYTES, true);
+      } catch (e) { deleteCardImage(img); return bad(res, e.message); }
+      pc.cards = pc.cards || {};
+      const key = cardKey(p);
+      const old = pc.cards[key];
+      if (old) { deleteCardImage(old.img); deleteCardImage(old.thumb); }
+      pc.cards[key] = { img, thumb, at: Date.now(), by: actorOf(req, b.admin).name };
+      tlog(t, req, b.admin, (old ? 'replaced the player card of ' : 'added a player card for ') + p.name);
+      saveDB();
+      return json(res, 200, { ok: true });
+    }
+    if (sub === 'card_remove') {
+      if (!canOrganize(t, req, b)) return json(res, 403, { error: 'Organizer rights required' });
+      const p = (t.players || []).find(x => x.id === String(b.playerId || ''));
+      const pc = t.playerCards;
+      const key = p ? cardKey(p) : null;
+      const c = key && pc && pc.cards && pc.cards[key];
+      if (c) {
+        deleteCardImage(c.img); deleteCardImage(c.thumb);
+        delete pc.cards[key];
+        tlog(t, req, b.admin, 'removed the player card of ' + p.name);
+        saveDB();
+      }
+      return json(res, 200, { ok: true });
+    }
+    if (sub === 'cards_show') {
+      if (!canOrganize(t, req, b)) return json(res, 403, { error: 'Organizer rights required' });
+      const pc = t.playerCards;
+      if (!pc || !pc.on) return bad(res, 'Player cards are switched off for this tournament');
+      const on = !!b.on;
+      if (!!pc.shown !== on) {
+        pc.shown = on ? 1 : 0;
+        tlog(t, req, b.admin, on ? 'showed the player cards to everyone' : 'hid the player cards again');
+        saveDB();
+      }
+      return json(res, 200, { ok: true });
+    }
+
     // edit tournament info (admin, any time)
     // ---- tournament news / updates: short posts by the organizer, newest first ----
     // Important posts (schedule moved, cancelled) are highlighted; routine ones are not.
@@ -10082,6 +10194,7 @@ const server = http.createServer(async (req, res) => {
     if (url.pathname.startsWith('/map-images/')) return serveMapImage(req, res, url);
     if (url.pathname.startsWith('/desc-images/')) return serveDescImage(req, res, url);
     if (url.pathname.startsWith('/article-images/')) return serveArticleImage(req, res, url);
+    if (url.pathname.startsWith('/card-images/')) return serveCardImage(req, res, url);
     return serveStatic(req, res, url);
   } catch (e) {
     console.error(e);
@@ -10117,6 +10230,18 @@ function serveArticleImage(req, res, url) {
   const name = path.basename(decodeURIComponent(url.pathname.slice('/article-images/'.length)));
   if (!name || name.indexOf('..') >= 0) { res.writeHead(404); return res.end('Not found'); }
   fs.readFile(path.join(ARTICLE_IMG_DIR, name), (err, data) => {
+    if (err) { res.writeHead(404); return res.end('Not found'); }
+    const ext = (name.split('.').pop() || '').toLowerCase();
+    const types = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp' };
+    res.writeHead(200, { 'Content-Type': types[ext] || 'application/octet-stream', 'Cache-Control': 'public, max-age=86400' });
+    res.end(data);
+  });
+}
+
+function serveCardImage(req, res, url) {
+  const name = path.basename(decodeURIComponent(url.pathname.slice('/card-images/'.length)));
+  if (!name || name.indexOf('..') >= 0) { res.writeHead(404); return res.end('Not found'); }
+  fs.readFile(path.join(CARD_IMG_DIR, name), (err, data) => {
     if (err) { res.writeHead(404); return res.end('Not found'); }
     const ext = (name.split('.').pop() || '').toLowerCase();
     const types = { png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', webp: 'image/webp', bmp: 'image/bmp' };
