@@ -298,6 +298,11 @@ function importedTablesHTML() {
 }
 
 function drawStandings(el) {
+  drawStandingsTables(el);
+  // the player cards (decision 101, app.cards.js): a gallery under the tables, the buttons in them
+  if (typeof pcardsStandings === 'function') pcardsStandings(el);
+}
+function drawStandingsTables(el) {
   if (streamerMode) {
     el.innerHTML = '<div class="panel"><div class="empty">Standings are hidden while streamer mode is on (it would reveal results). Toggle it off in the header to view them.</div></div>';
     return;
@@ -371,7 +376,7 @@ function swissStandingsHTML(title) {
     ${byBeaten ? `<p class="muted small" style="margin:-4px 0 10px">${esc(swissTiebreakText('beaten'))}</p>` : ''}
     <table><thead><tr><th>#</th><th>Team</th><th>W</th><th>L</th>${byBeaten ? '<th title="Sum of the Swiss scores (wins) of the opponents this player beat">Beaten opp.</th>' : ''}<th>Game diff</th>${head}</tr></thead><tbody>
     ${rows.map((r, i) => `<tr class="${r.state === 'eliminated' || r.state === 'withdrawn' ? 'row-out' : ''} ${i === 0 ? 'rank1' : i === 1 ? 'rank2' : i === 2 ? 'rank3' : ''}"${r.state === 'withdrawn' ? ' data-withdrawn="1"' : ''}>
-      <td class="mono">${i + 1}</td><td${bracketLabelTitle(r.id)}>${esc(bracketLabel(r.id))}${T.championTeamId === r.id ? ' \u{1F3C6}' : ''}${r.state === 'withdrawn' && !cuts.on ? ' <span class="pill">Withdrawn</span>' : ''}</td>
+      <td class="mono">${i + 1}</td><td${bracketLabelTitle(r.id)}>${pcardBtns(r.id)}${esc(bracketLabel(r.id))}${T.championTeamId === r.id ? ' \u{1F3C6}' : ''}${r.state === 'withdrawn' && !cuts.on ? ' <span class="pill">Withdrawn</span>' : ''}</td>
       <td class="mono">${r.w}</td><td class="mono">${r.l}</td>${byBeaten ? `<td class="mono">${sbOf(r.id)}</td>` : ''}<td class="mono">${r.gd > 0 ? '+' : ''}${r.gd}</td>${stateCell(r)}</tr>`).join('')}
     </tbody></table></div>`;
 }
@@ -403,7 +408,7 @@ function swissFinalPlacesHTML(title, rows) {
     return r ? r.w + '-' + r.l + ' in the Swiss' : '';
   };
   const body = list.map((id, i) => `<tr class="${i === 0 ? 'rank1' : i === 1 ? 'rank2' : i === 2 ? 'rank3' : ''}${rec[id] && rec[id].state === 'withdrawn' ? ' row-out' : ''}">
-    <td class="mono">${i + 1}</td><td${bracketLabelTitle(id)}>${esc(bracketLabel(id))}</td><td class="small muted">${esc(result(id))}</td></tr>`).join('');
+    <td class="mono">${i + 1}</td><td${bracketLabelTitle(id)}>${pcardBtns(id)}${esc(bracketLabel(id))}</td><td class="small muted">${esc(result(id))}</td></tr>`).join('');
   return `<div class="panel section swfinal-places"><h2>${title ? esc(title) + ' final' : 'Final'} <span class="h2-strong">Standings</span></h2>
     <table><thead><tr><th>Place</th><th>${T.teamSize === 1 ? 'Player' : 'Team'}</th><th>Result</th></tr></thead><tbody>${body}</tbody></table></div>`;
 }
@@ -420,7 +425,7 @@ function drawStandingsRest(el) {
     el.innerHTML = `<div class="panel section"><h2>Points <span class="h2-strong">Standings</span></h2>
       <table><thead><tr><th>#</th><th>${T.teamSize === 1 ? 'Player' : 'Team'}</th><th>Points</th><th></th></tr></thead><tbody>
       ${rows.map((team, i) => `<tr class="${i === 0 ? 'rank1' : i === 1 ? 'rank2' : i === 2 ? 'rank3' : ''}">
-        <td class="mono">${i + 1}</td><td${bracketLabelTitle(team.id)}>${esc(bracketLabel(team.id))}${T.championTeamId === team.id ? ' \ud83c\udfc6' : ''}</td>
+        <td class="mono">${i + 1}</td><td${bracketLabelTitle(team.id)}>${pcardBtns(team.id)}${esc(bracketLabel(team.id))}${T.championTeamId === team.id ? ' \ud83c\udfc6' : ''}</td>
         <td class="mono">${tot[team.id]}</td>
         <td class="small muted">${team.out ? 'Cut after round ' + team.out.round : ''}</td></tr>`).join('')}
       </tbody></table></div>`;
@@ -490,7 +495,7 @@ function eliminationPlacingsTable(teams, champ, division) {
       team.out.bracket === 'gf' || /^(Playoffs )?final$/i.test(roundKeyLabel(team.out.bracket, team.out.round, division)) ? 'Lost the final' :
       outInText(roundKeyLabel(team.out.bracket, team.out.round, division)));
     return `<tr class="${label === '1' ? 'rank1' : label === '2' ? 'rank2' : (label === '3' ? 'rank3' : '')}">
-      <td class="mono">${label}</td><td${bracketLabelTitle(team.id)}>${esc(bracketLabel(team.id))}</td><td class="small muted">${esc(note)}</td></tr>`;
+      <td class="mono">${label}</td><td${bracketLabelTitle(team.id)}>${pcardBtns(team.id)}${esc(bracketLabel(team.id))}</td><td class="small muted">${esc(note)}</td></tr>`;
   }).join('');
   return `<table><thead><tr><th>Place</th><th>${T.teamSize === 1 ? 'Player' : 'Team'}</th><th>Result</th></tr></thead>
     <tbody>${html}</tbody></table>`;
@@ -1315,6 +1320,9 @@ async function drawAdmin(el) {
 
   panel.bans = '<div id="tBanPanelHost"></div>';   // banPanel draws its own panel into it
 
+  // Player cards (decision 101, app.cards.js): switched on by a site admin or a tournament director
+  panel.cards = typeof pcardsAdminHTML === 'function' ? pcardsAdminHTML() : '';
+
   if (siteAdmin()) {
     panel.category = `<div class="panel section"><h2>Category <span class="muted small">(site admin only)</span></h2>
       <p class="muted small">Organizers pick this once at creation; only site admins can change it afterwards.</p>
@@ -1386,7 +1394,7 @@ async function drawAdmin(el) {
   panel.proposalLock = typeof proposalLockNoticeHTML === 'function' ? (proposalLockNoticeHTML('format') + proposalLockNoticeHTML('maps', true)) : '';
   panel.hofWinners = (T.imported && T.viewer && T.viewer.hofWinners) ? importWinnersPanelHTML() : '';
   const order = {
-    info: ['share', 'publishing', 'hofWinners', 'details', 'setup', 'rewards', 'sponsors', 'streams', 'images', 'series', 'category', 'danger'],
+    info: ['share', 'publishing', 'hofWinners', 'details', 'setup', 'rewards', 'sponsors', 'streams', 'images', 'cards', 'series', 'category', 'danger'],
     format: ['proposalLock', 'format', 'seeding', 'playoffs', 'endEarly', 'ended', 'reporting', 'times', 'vetoes', 'fvetoes', 'notes'],
     signups: ['signups', 'rating', 'qualifiers'],
     people: ['organizers', 'casters', 'bans', 'mutes', 'names']
@@ -1403,6 +1411,7 @@ async function drawAdmin(el) {
   el.querySelectorAll('[data-asub]').forEach(b => b.onclick = () => adminShowSub(b.dataset.asub));
   wirePlayoffSetup();
   wireImportWinners(el);
+  if (typeof wirePcardsAdmin === 'function') wirePcardsAdmin(el);
 
   // Multi-day picker, two-way bound to the native date input beside it (see mountDayPicker).
   let _tdDayPick = null, _tdDayTimes = null;
