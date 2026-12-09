@@ -878,7 +878,7 @@ async function drawAdmin(el) {
           <select id="af_form"${dis}><option value="draft"${T.formation === 'draft' ? ' selected' : ''}>Captains draft</option><option value="open"${T.formation !== 'draft' ? ' selected' : ''}>Premade teams</option></select>
           <div id="af_orderWrap">
             <label>Draft pick order</label>
-            <select id="af_order"${dis}><option value="linear"${T.draftOrder !== 'snake' ? ' selected' : ''}>Bottom to top, every round</option><option value="snake"${T.draftOrder === 'snake' ? ' selected' : ''}>Snake (1\u2192N, N\u21921, ...)</option></select>
+            <select id="af_order"${dis}>${draftOrderOptions(T.draftOrder)}</select>
           </div>
         </div>
         <label>Bracket</label>

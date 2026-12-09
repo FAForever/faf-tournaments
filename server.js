@@ -647,6 +647,10 @@ function cleanSwissRounds(v) { return intIn(v, 1, 15, 0); }
 // (the 3-0s choose among the 3-2s); whoever nobody picked is paired by seed, and the seeds come from
 // the standings then the sum of the scores of the opponents beaten - the option sets that tiebreak.
 function cleanPickMode(v) { return (v === 'unbeaten' || v === 'bottom') ? v : 'half'; }
+// A captains draft's pick order (lib/teams.js buildDraft): 'linear' bottom seed to top every round,
+// 'snake' captain 1 first (1..N, N..1, ...), 'snakelast' the last captain first (N..1, 1..N, ...).
+// Decision 102, Nuggets: "We also need "snake first" and "snake last"" - snake first is the old snake.
+function cleanDraftOrder(v) { return (v === 'snake' || v === 'snakelast') ? v : 'linear'; }
 // The option that implies a tiebreak. One helper, so create, the Format panel and the Playoffs panel agree.
 function tiebreakForPick(pickOn, mode, tiebreak) {
   return (pickOn && mode === 'bottom') ? 'beaten' : (tiebreak === 'beaten' ? 'beaten' : 'gd');
@@ -3865,7 +3869,7 @@ async function handleAPI(req, res, url) {
       formation = (teamSize === 1) ? 'solo'
         : (b.formation === 'draft' ? 'draft' : 'open');
       bracketType = ['single', 'double', 'swiss'].indexOf(b.bracketType) >= 0 ? b.bracketType : 'single';
-      draftOrder = b.draftOrder === 'snake' ? 'snake' : 'linear';
+      draftOrder = cleanDraftOrder(b.draftOrder);
       if (bracketType === 'single') {
         plan = { early: bo(pb.early, 3), semi: bo(pb.semi, 3), final: bo(pb.final, 5) };
         if (pb.thirdPlace) plan.thirdPlace = 1;
@@ -7787,7 +7791,7 @@ async function handleAPI(req, res, url) {
       t.competition = competition;
       t.teamSize = teamSize;
       t.formation = formation;
-      if (b.draftOrder !== undefined) t.draftOrder = b.draftOrder === 'snake' ? 'snake' : 'linear';
+      if (b.draftOrder !== undefined) t.draftOrder = cleanDraftOrder(b.draftOrder);
       if (b.seeding !== undefined) t.seeding = ['rating', 'random', 'manual'].indexOf(b.seeding) >= 0 ? b.seeding : t.seeding;
       if (b.maxTeams !== undefined) t.maxTeams = intIn(b.maxTeams, 0, 128, t.maxTeams);
 

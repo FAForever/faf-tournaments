@@ -491,10 +491,7 @@ async function renderHost() {
             </select>
             <div id="draftOrderWrap">
               <label>Draft pick order</label>
-              <select id="cDraftOrder">
-                <option value="linear" selected>Bottom to top, every round</option>
-                <option value="snake">Snake (1→N, N→1, 1→N, ...)</option>
-              </select>
+              <select id="cDraftOrder">${draftOrderOptions('linear')}</select>
             </div>
           </div>
           <label>Bracket</label>
