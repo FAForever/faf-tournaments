@@ -1597,7 +1597,7 @@ function drawTeams(el, opts) {
           : '<p class="small ci-sum"><strong>Check-in is on</strong>' + ciWhen + ', but ' + (ci.inn.length ? 'only one player has' : 'nobody has') + ' checked in yet. Starting the draft now lets everyone signed up in (it never leaves fewer than two).</p>';
         html += `<div class="panel section"><h2>Captains &amp; draft</h2>
           ${divs ? '<p class="muted small">' + esc(divisionDraftIntro()) + '</p>' : ''}
-          <p class="muted small">The number of captains is the number of teams. Pick order: ${T.draftOrder === 'snake' ? 'snake (1\u2192N, N\u21921, ...)' : 'bottom seed to top seed, every round'}. Each captain fills a team of ${T.teamSize}.</p>
+          <p class="muted small">The number of captains is the number of teams. Pick order: ${draftOrderText(T.draftOrder)}. Each captain fills a team of ${T.teamSize}.</p>
           ${ciText}
           ${divs ? '<h3 class="div-draft-h">' + esc(divisionNameOf(1)) + ' captains</h3>' : ''}
           <label>How are captains chosen?</label>

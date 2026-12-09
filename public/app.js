@@ -1789,6 +1789,20 @@ function boSelect(id, val) {
     '<option value="' + o + '"' + (o === val ? ' selected' : '') + '>Bo' + o + '</option>').join('') + '</select>';
 }
 
+// A captains draft's pick order: the choices on the host form and the Format panel, and how the
+// Captains & draft panel puts it. Decision 102 (Nuggets: "We also need "snake first" and "snake
+// last""): snake first is the old snake, captain 1 (the top seed, or the first voted in) picks first.
+const DRAFT_ORDERS = [
+  ['linear', 'Bottom to top, every round', 'bottom seed to top seed, every round'],
+  ['snake', 'Snake first: captain 1 starts (1\u2192N, N\u21921, 1\u2192N, ...)', 'snake, captain 1 first (1\u2192N, N\u21921, ...)'],
+  ['snakelast', 'Snake last: the last captain starts (N\u21921, 1\u2192N, N\u21921, ...)', 'snake, the last captain first (N\u21921, 1\u2192N, ...)']
+];
+function draftOrderOptions(cur) {
+  const v = DRAFT_ORDERS.some(o => o[0] === cur) ? cur : 'linear';
+  return DRAFT_ORDERS.map(o => '<option value="' + o[0] + '"' + (o[0] === v ? ' selected' : '') + '>' + o[1] + '</option>').join('');
+}
+function draftOrderText(cur) { return (DRAFT_ORDERS.find(o => o[0] === cur) || DRAFT_ORDERS[0])[2]; }
+
 // ---------- UI scale ----------
 
 function applyScale() {
