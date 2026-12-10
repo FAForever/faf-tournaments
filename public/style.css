@@ -892,6 +892,15 @@ tr.pickrow.on td:nth-child(2) { color: var(--green); font-weight: 600; }
 .sa-req-msg { font-size: 13px; color: var(--text2, #b8c0cc); margin-bottom: 4px; white-space: pre-wrap; }
 .sa-req-act { display: flex; gap: 6px; flex-shrink: 0; }
 .sa-log td { vertical-align: top; }
+/* The audit log (Site admin -> Logs): fixed columns, so a long word or link in one row wraps in its
+   cell instead of widening the table past the panel, and the date stays on one line. An IP that
+   does not fit wraps at a colon. Below 760px (phones) it scrolls sideways inside its box. */
+.panel table.sa-audit { display: table; table-layout: fixed; min-width: 760px; overflow-x: visible; white-space: normal; }
+.sa-audit .sa-when { width: 145px; white-space: nowrap; }
+.sa-audit .sa-act { width: 17%; }
+.sa-audit .sa-who { width: 15%; }
+.sa-audit .sa-ip { width: 28%; }
+.sa-audit td { overflow-wrap: anywhere; }
 .log-new { color: var(--green); }
 .log-del { color: var(--red, #d9534f); }
 @media (max-width: 640px) { .sa-req { flex-wrap: wrap; } }

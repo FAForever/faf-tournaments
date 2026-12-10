@@ -2618,8 +2618,52 @@ const SA_ACTION_LABEL = {
   proposal_dropped: 'Turned a proposal into a draft',
   proposal_days_changed: 'Changed how long proposals wait',
   import_winner_added: 'Added a winner to an imported tournament',
-  import_winner_removed: 'Removed a winner from an imported tournament'
+  import_winner_removed: 'Removed a winner from an imported tournament',
+  tournament_abandoned: 'Marked tournament abandoned',
+  tournament_unabandoned: 'Took back the abandoned mark',
+  category_changed: 'Changed the category',
+  organizer_added: 'Added an organizer',
+  organizer_removed: 'Removed an organizer',
+  caster_added: 'Added a caster',
+  caster_removed: 'Removed a caster',
+  team_renamed: 'Renamed a team',
+  team_withdrawn: 'Withdrew a team',
+  news_posted: 'Posted news',
+  news_deleted: 'Deleted news',
+  finish_early: 'Stopped the tournament early',
+  qualifiers_invited: 'Invited the qualifiers',
+  series_created: 'Created a series',
+  series_updated: 'Changed a series',
+  series_deleted: 'Deleted a series',
+  series_ban_set: 'Banned from a series',
+  series_ban_updated: 'Changed a series ban',
+  series_ban_removed: 'Lifted a series ban',
+  tourney_ban_set: 'Banned from tournaments',
+  tourney_ban_updated: 'Changed a tournament ban',
+  tourney_ban_removed: 'Lifted a tournament ban',
+  siteadmin_granted: 'Made a site admin',
+  siteadmin_revoked: 'Removed a site admin',
+  siteadmin_linked: 'Linked a FAF account as site admin',
+  admin_stand_down: 'Switched site admin powers off',
+  admin_stand_up: 'Switched site admin powers on',
+  director_granted: 'Made a tournament director',
+  director_revoked: 'Removed a tournament director',
+  editor_access_requested: 'Requested editor access',
+  editor_access_granted: 'Granted editor access',
+  editor_access_denied: 'Denied editor access',
+  editor_access_revoked: 'Revoked editor access',
+  importer_access_requested: 'Requested importer access',
+  importer_access_granted: 'Granted importer access',
+  importer_access_denied: 'Denied importer access',
+  importer_access_revoked: 'Revoked importer access',
+  article_saved: 'Saved an article',
+  article_archived: 'Archived an article',
+  article_restored: 'Restored an article'
 };
+// An action without a label above (a new one) still reads as words, not as series_updated.
+function saActionLabel(a) {
+  return SA_ACTION_LABEL[a] || String(a || '').replace(/_/g, ' ').replace(/^./, c => c.toUpperCase());
+}
 
 // Render rich text safely (articles, briefing, rewards). Everything is HTML-escaped first,
 // then a small markdown subset is applied:
@@ -2921,23 +2965,23 @@ function drawSaArchived(el) {
 function drawSaLogs(el) {
   const logs = saData.logs || [];
   const rows = logs.map(l => {
-    const what = SA_ACTION_LABEL[l.action] || l.action;
+    const what = saActionLabel(l.action);
     const target = l.tournamentName
       ? esc(l.tournamentName) + (l.detail ? ' <span class="muted small">\u00b7 ' + esc(l.detail) + '</span>' : '')
       : (l.detail ? esc(l.detail) : '\u2014');
     const cls = l.action === 'tournament_deleted' ? 'log-del' : (l.action === 'tournament_created' ? 'log-new' : '');
     return `<tr>
-      <td class="muted small mono">${esc(fmtWhen(l.at))}</td>
+      <td class="sa-when muted small mono">${esc(fmtWhen(l.at))}</td>
       <td class="${cls}">${esc(what)}</td>
       <td>${target}</td>
-      <td>${esc(l.actorName || '')} ${l.actorFafId ? '<span class="muted small">(' + esc(l.actorFafId) + ')</span>' : '<span class="muted small">' + esc(l.actorKind) + '</span>'}</td>
-      <td class="muted small mono">${esc(l.ip || '')}</td>
+      <td>${esc(l.actorName || '')}${l.actorFafId ? ' <span class="muted small">(' + esc(l.actorFafId) + ')</span>' : ''}</td>
+      <td class="sa-ip muted small mono">${esc(l.ip || '').replace(/:/g, ':<wbr>')}</td>
     </tr>`;
   }).join('');
   el.innerHTML = `<div class="panel section">
     <h2>Audit log</h2>
     <p class="muted small">Newest first. Records who created and deleted tournaments, and hosting-access decisions. Keeps the most recent 5000 entries.</p>
-    ${logs.length ? `<table class="sa-log"><thead><tr><th style="width:150px">When</th><th style="width:190px">Action</th><th>Tournament</th><th style="width:200px">Who</th><th style="width:120px">IP</th></tr></thead><tbody>${rows}</tbody></table>` : '<div class="empty">Nothing logged yet.</div>'}
+    ${logs.length ? `<div class="ban-table-wrap"><table class="sa-log sa-audit"><thead><tr><th class="sa-when">When</th><th class="sa-act">Action</th><th>Tournament</th><th class="sa-who">Who</th><th class="sa-ip">IP</th></tr></thead><tbody>${rows}</tbody></table></div>` : '<div class="empty">Nothing logged yet.</div>'}
   </div>`;
 }
 
