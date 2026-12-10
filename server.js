@@ -52,6 +52,7 @@ const { mapById, publicMapView, secretNumbers, revealedSecrets, maskedMapView } 
 // Captains chosen by a vote of the players, one captain at a time (decision 74).
 const CAPVOTE = require('./lib/capvote');
 const AUCTION = require('./lib/auction');
+const DISCORD = require('./lib/discord');
 // Wire the Swiss progression hook into the match core (see lib/match.js). Must come
 // after the swiss require above, since swissAfterReport is now imported, not hoisted.
 // A result in a fast-pairing Swiss first takes back a repeat the old fast pairing made (decision 62).
@@ -141,6 +142,7 @@ function loadDB() {
   if (!db.tourneyBans || typeof db.tourneyBans !== 'object') db.tourneyBans = {};  // fafId -> {name, reason, expires, at, by}
   if (!Array.isArray(db.articles)) db.articles = [];
   if (!db.profiles || typeof db.profiles !== 'object') db.profiles = {};   // per-FAF-account profile (e.g. discord handle)
+  if (!db.discordHooks || typeof db.discordHooks !== 'object') db.discordHooks = {};   // channel id -> {id, enc}: the Discord bot's webhooks (decision 104; the token sealed)
   // Tournament series: a lightweight grouping label. Editions are fully independent of one
   // another (no qualification, no fixed cadence) — a series just links them for browsing.
   if (!db.series || typeof db.series !== 'object') db.series = {};   // id -> {id,name,description,at,by}
@@ -2994,6 +2996,387 @@ function chatRoomsFor(t, req, token) {
   return rooms;
 }
 
+// The player an @name in a chat means: that exact name, else the first whose name starts with it.
+// Only players with a FAF account (the ones who can be pinged).
+function chatMentionPlayer(t, token) {
+  const q = String(token || '').toLowerCase();
+  if (!q || q === 'everyone') return null;
+  const ps = (t.players || []).filter(p => p.fafId && p.name);
+  return ps.find(p => p.name.toLowerCase() === q) || ps.find(p => p.name.toLowerCase().startsWith(q)) || null;
+}
+
+// ---------- the Discord chat link (decision 104, lib/discord.js) ----------
+// A tournament's global chat linked with a channel or thread in the FAF Discord, both ways. Nuggets:
+// "give the TD the option to link the global chat with a specific chat / thread in the faf discord.
+// So when someone writes or pings someone in the site, it should also write / ping in discord and
+// the other way around"; "For pinging just use the discord name that people entered. If no name is
+// entered, just write @Fafname without it being an actual ping"; site admins and directors link it.
+//
+// What comes from Discord is sealed at rest and kept at most 30 days (decision 105), as Discord's
+// developer policy asks of a bot that reads message content:
+//   t.discord = {x: sealed {channelId (the channel, or the thread), parentId (where the webhook is),
+//     threadId, kind, name, parentName, guildId, lastId (the newest Discord message seen), error?,
+//     errorAt?}, at, by, kind}; opened by dcLink(t), written by dcPut(t, L).
+//   A message from Discord: {id, at, fafId: null, dch, dcu, dcx: sealed {who, text, m, u, replyTo?},
+//     edited?}: dch / dcu are keyed hashes of its id and its author's id, for finding it again.
+//   A site message posted there: dcOut, and for 30 days dcmh (keyed hash of its copy's id), dcmx
+//     (that id, sealed), dcmAt; or dcFail. A quote of a Discord message: replyTo {id, x: sealed {who, text}, at}.
+//   Someone from Discord muted on the site: t.chatMutes['dch:' + hash] = {at, nameX (sealed), dc: 1}.
+//   The webhooks: db.discordHooks[hash of the channel id] = {x: sealed {id, token}}.
+// chat_read opens all of it for the page (chatPlainMsg); logs and notes name no channel.
+let dcBot = null;
+// The keys come from the bot token, which is in the environment only. A new token makes what was
+// sealed with the old one unreadable: those copies are deleted, and the link has to be made again.
+const DC_KEY = process.env.DISCORD_BOT_TOKEN ? crypto.createHash('sha256').update('faf-tourney:discord-data:v1:' + process.env.DISCORD_BOT_TOKEN).digest() : null;
+const DC_HKEY = process.env.DISCORD_BOT_TOKEN ? crypto.createHash('sha256').update('faf-tourney:discord-ids:v1:' + process.env.DISCORD_BOT_TOKEN).digest() : null;
+// How long a copy from Discord is kept: under 30 days (the sweep runs every 15 minutes). Tests shorten it.
+const DC_KEEP_MS = parseInt(process.env.DISCORD_KEEP_MS, 10) > 0 ? parseInt(process.env.DISCORD_KEEP_MS, 10) : 30 * 86400000 - 3600000;
+function dcSeal(s) {
+  const iv = crypto.randomBytes(12);
+  const c = crypto.createCipheriv('aes-256-gcm', DC_KEY, iv);
+  const body = Buffer.concat([c.update(String(s), 'utf8'), c.final()]);
+  return 'v1:' + b64url(iv) + ':' + b64url(c.getAuthTag()) + ':' + b64url(body);
+}
+function dcUnseal(blob) {
+  try {
+    const p = String(blob || '').split(':');
+    if (p.length !== 4 || p[0] !== 'v1' || !DC_KEY) return null;
+    const d = crypto.createDecipheriv('aes-256-gcm', DC_KEY, Buffer.from(p[1], 'base64url'));
+    d.setAuthTag(Buffer.from(p[2], 'base64url'));
+    return Buffer.concat([d.update(Buffer.from(p[3], 'base64url')), d.final()]).toString('utf8');
+  } catch (e) { return null; }
+}
+function dcSealJSON(o) { return dcSeal(JSON.stringify(o)); }
+function dcOpenJSON(blob) { const s = dcUnseal(blob); if (s == null) return null; try { return JSON.parse(s); } catch (e) { return null; } }
+// a Discord id as stored for finding it again: a keyed hash, not the id
+function dcHash(kind, id) { return DC_HKEY ? crypto.createHmac('sha256', DC_HKEY).update(kind + ':' + String(id)).digest('base64url').slice(0, 22) : ''; }
+const dcHookStore = {
+  get: id => { const h = db.discordHooks[dcHash('c', id)]; const o = h ? dcOpenJSON(h.x) : null; return o && o.token ? { id: o.id, token: o.token } : null; },
+  set: (id, h) => { db.discordHooks[dcHash('c', id)] = { x: dcSealJSON({ id: h.id, token: h.token }) }; saveDB(); },
+  drop: id => { delete db.discordHooks[dcHash('c', id)]; saveDB(); }
+};
+// The link of t, opened (and remembered while its sealed form is the same); null: none, or unreadable.
+const dcLinks = new Map();
+function dcLink(t) {
+  if (!t || !t.discord || !t.discord.x) return null;
+  const c = dcLinks.get(t.id);
+  if (c && c.x === t.discord.x) return c.L;
+  const L = dcOpenJSON(t.discord.x);
+  if (!L) return null;
+  L.at = t.discord.at;
+  L.by = t.discord.by;
+  dcLinks.set(t.id, { x: t.discord.x, L });
+  return L;
+}
+function dcPut(t, L) {
+  const x = dcSealJSON({ channelId: L.channelId, parentId: L.parentId, threadId: L.threadId || null, kind: L.kind, name: L.name, parentName: L.parentName || '',
+    guildId: L.guildId, lastId: L.lastId || null, error: L.error || undefined, errorAt: L.errorAt || undefined });
+  t.discord = { x, at: L.at, by: L.by, kind: L.kind };
+  dcLinks.set(t.id, { x, L });
+}
+function dcUnlinkT(t) { delete t.discord; dcLinks.delete(t.id); }
+function siteOrigin() {
+  const s = process.env.SITE_URL || FAF_REDIRECT_URI || '';
+  try { return s ? new URL(s).origin : ''; } catch (e) { return ''; }
+}
+function mayLinkDiscord(t, req, token) { return isSiteAdmin(req) || (isDirector(req) && (isAdmin(t, token, req) || isOrganizer(t, req))); }
+function dcWhere(L) { return L.kind === 'thread' ? '#' + (L.parentName || '?') + ' > ' + (L.name || '?') : '#' + (L.name || '?'); }
+function dcUrl(L) { return 'https://discord.com/channels/' + L.guildId + '/' + L.channelId; }
+// The tournament whose global chat is linked with this channel or thread, while its chat is open.
+function dcLinkedT(channelId) {
+  if (!channelId) return null;
+  for (const t of Object.values(db.tournaments)) {
+    if (!t || !t.discord || chatLocked(t)) continue;
+    const L = dcLink(t);
+    if (L && L.channelId === channelId) return t;
+  }
+  return null;
+}
+function dcGlobal(t) { t.chat = t.chat || {}; t.chat.global = t.chat.global || []; return t.chat.global; }
+// never before the last message: a poll "since" the newest one misses nothing
+function dcNextAt(list) { const last = list.length ? list[list.length - 1].at : 0; return Math.max(now(), last + 1); }
+function dcTrim(t) { if (t.chat.global.length > CHAT_MAX) t.chat.global = t.chat.global.slice(-CHAT_MAX); }
+// open chat panels load the room again (a message changed or went)
+function dcRev(t) { t.chatRev = t.chatRev || {}; t.chatRev.global = (t.chatRev.global || 0) + 1; }
+// a line about the link in the site's global chat (it names no channel: that would be Discord's data at rest)
+function dcNote(t, text) {
+  const list = dcGlobal(t);
+  list.push({ id: uid(8), at: dcNextAt(list), fafId: null, who: 'Discord', sys: 1, info: 1, text });
+  dcTrim(t);
+}
+function dcSeen(t, id) { const L = dcLink(t); if (L && DISCORD.snowGt(id, L.lastId)) { L.lastId = String(id); dcPut(t, L); } }
+// what goes to Discord: what people wrote and the rolls; not the organizer pings or these notes
+function dcSendable(m) { return !!m && !m.dcx && !m.dc && !m.ping && !m.info; }
+// A stored chat message as the page gets it: what came from Discord opened, the internals left out.
+function chatPlainMsg(m) {
+  if (!m) return m;
+  if (m.dcx) {
+    const o = dcOpenJSON(m.dcx);
+    const out = { id: m.id, at: m.at, fafId: null, who: o ? o.who : 'Discord', text: o ? o.text : '(a message from Discord that can no longer be read)', dc: { m: o ? o.m : '', u: o ? o.u : '' } };
+    if (o && o.replyTo) out.replyTo = o.replyTo;
+    if (m.edited) out.edited = 1;
+    return out;
+  }
+  if (!m.dcmx && !m.dcmh && !(m.replyTo && m.replyTo.x)) return m;
+  const out = Object.assign({}, m);
+  delete out.dcmh; delete out.dcmx; delete out.dcmAt;
+  if (m.dcmx) { const id = dcUnseal(m.dcmx); if (id) out.dcm = id; }
+  if (m.replyTo && m.replyTo.x) {
+    const o = dcOpenJSON(m.replyTo.x);
+    out.replyTo = { id: m.replyTo.id, who: o ? o.who : '', text: o ? o.text : '' };
+  }
+  return out;
+}
+// A quote of a chat message for a reply: of a message from Discord, sealed (decision 105).
+function chatQuote(parent) {
+  const pp = chatPlainMsg(parent);
+  const q = { who: pp.who || '', text: String(pp.text || '').slice(0, 140) };
+  if (parent.dcx && DC_KEY) return { id: parent.id, x: dcSealJSON(q), at: parent.at };
+  return Object.assign({ id: parent.id }, q);
+}
+function dcAuthorName(d) {
+  const a = (d && d.author) || {};
+  return String((d && d.member && d.member.nick) || a.global_name || a.username || 'someone').slice(0, 40);
+}
+function dcText(d) {
+  const users = {};
+  for (const u of (d.mentions || [])) users[u.id] = (u.member && u.member.nick) || u.global_name || u.username;
+  let text = DISCORD.fromDiscordText(d.content, { user: id => users[id], role: id => dcBot ? dcBot.roleName(id) : '', channel: id => dcBot ? dcBot.channelName(id) : '' }).trim();
+  const extra = [];
+  for (const a of (d.attachments || [])) extra.push('[file: ' + String(a.filename || 'file').slice(0, 60) + ']');
+  for (const st of (d.sticker_items || [])) extra.push('[sticker: ' + String(st.name || '').slice(0, 40) + ']');
+  if (extra.length) text = (text ? text + ' ' : '') + extra.join(' ');
+  return text.length > CHAT_MSG_LEN ? text.slice(0, CHAT_MSG_LEN - 3) + '...' : text;
+}
+// The players in t whose Discord name (as they gave it) is this Discord account: its username, or
+// else its display name or nickname.
+function dcFafIdsFor(t, user) {
+  if (!user || user.bot) return [];
+  const typedOf = p => DISCORD.normName(discordOf(p.fafId)).split('#')[0];
+  const ps = (t.players || []).filter(p => p.fafId && typedOf(p));
+  const un = DISCORD.normName(user.username);
+  let hit = ps.filter(p => typedOf(p) === un);
+  if (!hit.length) {
+    const other = [user.global_name, user.member && user.member.nick].map(DISCORD.normName).filter(Boolean);
+    hit = ps.filter(p => other.indexOf(typedOf(p)) >= 0);
+  }
+  return Array.from(new Set(hit.map(p => p.fafId)));
+}
+// A Discord message into the site's global chat, sealed, with its reply and its pings. False: had it already.
+function dcAdd(t, d) {
+  const list = dcGlobal(t);
+  const h = dcHash('m', d.id);
+  if (list.some(m => m.dch === h)) return false;
+  // a message older than the copies are kept (caught up after a long time away): not copied at all
+  if (d.timestamp && Date.parse(d.timestamp) < now() - DC_KEEP_MS) return false;
+  const text = dcText(d);
+  if (!text) return false;
+  const author = String((d.author && d.author.id) || '');
+  const inner = { who: dcAuthorName(d), text, m: String(d.id), u: author };
+  const ref = d.message_reference && d.message_reference.message_id;
+  if (ref) {
+    const rh = dcHash('m', ref);
+    const parent = list.find(m => m.dch === rh || m.dcmh === rh);
+    if (parent) { const pp = chatPlainMsg(parent); inner.replyTo = { id: parent.id, who: pp.who || '', text: String(pp.text || '').slice(0, 140) }; }
+    else if (d.referenced_message) inner.replyTo = { id: '', who: dcAuthorName(d.referenced_message), text: dcText(d.referenced_message).slice(0, 140) };
+  }
+  list.push({ id: uid(8), at: dcNextAt(list), fafId: null, dch: h, dcu: dcHash('u', author), dcx: dcSealJSON(inner) });
+  dcTrim(t);
+  // pings: a Discord mention of someone whose Discord name a player gave, and an @name typed as text
+  const ids = new Set();
+  for (const u of (d.mentions || [])) for (const fid of dcFafIdsFor(t, u)) ids.add(fid);
+  String(d.content || '').replace(/<[^>]*>/g, ' ').replace(/(?:^|\s)@([^\s@]{1,40})/g, (w, tok) => { const p = chatMentionPlayer(t, tok); if (p) ids.add(p.fafId); return w; });
+  if (ids.size) {
+    t.userPings = t.userPings || {};
+    for (const fid of ids) { t.userPings[fid] = t.userPings[fid] || {}; t.userPings[fid].global = now(); }
+  }
+  return true;
+}
+function dcOnMessage(d) {
+  const t = dcLinkedT(d.channel_id);
+  if (!t) return;
+  dcSeen(t, d.id);
+  // the site's own copies and other bots are not shown; neither are joins, pins and the like, nor
+  // someone an organizer muted on the site
+  const skip = d.webhook_id || (d.author && d.author.bot) || (d.type !== 0 && d.type !== 19)
+    || (t.chatMutes && d.author && t.chatMutes['dch:' + dcHash('u', d.author.id)]);
+  if (!skip) dcAdd(t, d);
+  saveDB();
+}
+function dcOnUpdate(d) {
+  if (d.content === undefined) return;   // an embed appearing under a link, not an edit
+  const t = dcLinkedT(d.channel_id);
+  if (!t) return;
+  const h = dcHash('m', d.id);
+  const m = dcGlobal(t).find(x => x.dch === h);
+  const o = m ? dcOpenJSON(m.dcx) : null;
+  if (!o) return;
+  const text = dcText(d);
+  if (!text || text === o.text) return;
+  o.text = text;
+  m.dcx = dcSealJSON(o);
+  m.edited = 1;
+  dcRev(t);
+  saveDB();
+}
+function dcOnRemove(channelId, ids) {
+  const t = dcLinkedT(channelId);
+  if (!t) return;
+  const gone = new Set((ids || []).map(id => dcHash('m', id)));
+  const list = dcGlobal(t);
+  const keep = list.filter(m => !((m.dch && gone.has(m.dch)) || (m.dcmh && gone.has(m.dcmh))));
+  if (keep.length === list.length) return;
+  t.chat.global = keep;
+  dcRev(t);
+  saveDB();
+}
+// A linked channel or thread (or the channel a linked thread is in) was deleted in Discord.
+function dcOnGone(channelId) {
+  delete db.discordHooks[dcHash('c', channelId)];
+  for (const t of Object.values(db.tournaments)) {
+    const L = dcLink(t);
+    if (!L || (L.channelId !== channelId && L.parentId !== channelId)) continue;
+    dcUnlinkT(t);
+    tpush(t, 'System', 'The Discord ' + L.kind + ' of the global chat was deleted, so the chat is not linked with Discord any more.');
+    dcNote(t, 'The Discord ' + L.kind + ' was deleted: the global chat is not linked with Discord any more.');
+  }
+  saveDB();
+}
+function dcProblem(t, L, e) {
+  const code = e && e.code, st = e && e.status;
+  const msg = (st === 403 || code === 50001 || code === 50013) ? 'The bot may not post in ' + dcWhere(L) + ' any more (' + e.message + ').'
+    : (code === 10003 || code === 10015 || st === 404) ? 'Discord could not find ' + dcWhere(L) + ' (' + ((e && e.message) || '') + ').'
+    : 'Discord: ' + ((e && e.message) || e);
+  if (!L.error) tpush(t, 'System', 'Discord chat link: the bot could not post there (' + (st || code || 'no answer') + '). Admin -> Info says more.');
+  L.error = msg;
+  L.errorAt = now();
+  if (dcLink(t) === L) dcPut(t, L);
+}
+// The site's messages go to Discord one after the other, per tournament.
+const dcChains = new Map();
+function dcQueue(t, msgId) {
+  if (!dcBot || !t || !t.discord) return;
+  const tid = t.id;
+  const next = (dcChains.get(tid) || Promise.resolve()).then(() => dcSend(tid, msgId))
+    .catch(e => console.log('Discord: sending failed: ' + ((e && e.message) || e)));
+  dcChains.set(tid, next);
+  next.then(() => { if (dcChains.get(tid) === next) dcChains.delete(tid); });
+}
+async function dcSend(tid, msgId) {
+  const t = db.tournaments[tid];
+  const L = dcLink(t);
+  if (!L || chatLocked(t) || !dcBot.ready()) return;   // not ready: sent when it is back
+  const m = dcGlobal(t).find(x => x.id === msgId);
+  if (!m || m.dcOut || m.dcmh || m.dcFail || !dcSendable(m) || (m.at || 0) < (L.at || 0)) return;
+  // the pings: an @name that is a player who gave a Discord name the server has; else "@FafName"
+  const look = {}, ids = [];
+  if (!m.sys) {
+    const toks = [];
+    String(m.text || '').replace(/(?:^|\s)@([^\s@]{1,40})/g, (w, tok) => { toks.push(tok); return w; });
+    for (const tok of toks) {
+      if (look[tok] !== undefined) continue;
+      const p = chatMentionPlayer(t, tok);
+      if (!p) { look[tok] = null; continue; }
+      const dn = discordOf(p.fafId);
+      const id = dn ? await dcBot.memberId(dn) : null;
+      look[tok] = id ? { id } : { name: p.name };
+      if (id && ids.indexOf(id) < 0) ids.push(id);
+    }
+  }
+  const quote = chatPlainMsg(m).replyTo;
+  const content = m.sys ? DISCORD.quiet(m.text)
+    : (quote ? '> ' + DISCORD.quiet(quote.who) + ': ' + DISCORD.quiet(String(quote.text || '').replace(/\s+/g, ' ').slice(0, 100)) + '\n' : '')
+      + DISCORD.toDiscordText(m.text, tok => look[tok] || null);
+  const body = { content: content.slice(0, 2000), username: DISCORD.hookUsername(m.sys ? DISCORD.HOOK_NAME : m.who), allowed_mentions: { parse: [], users: ids.slice(0, 100) } };
+  if (dcLink(t) !== L) return;
+  try {
+    const r = await dcBot.post({ parentId: L.parentId, threadId: L.threadId }, body);
+    m.dcOut = 1;   // sent: kept after its copy's id goes (30 days), so it is never sent twice
+    if (r && r.id) { m.dcmh = dcHash('m', r.id); m.dcmx = dcSeal(String(r.id)); m.dcmAt = now(); }
+    if (L.error && dcLink(t) === L) { delete L.error; delete L.errorAt; dcPut(t, L); }
+  } catch (e) {
+    m.dcFail = 1;
+    dcProblem(t, L, e);
+  }
+  saveDB();
+}
+// A line from the site to a linked place (link, unlink), under the bot's own name.
+async function dcAnnounce(L, text) {
+  if (!dcBot || !dcBot.ready()) return;
+  try { await dcBot.post({ parentId: L.parentId, threadId: L.threadId }, { content: text, username: DISCORD.HOOK_NAME, allowed_mentions: { parse: [] } }); }
+  catch (e) { console.log('Discord: ' + ((e && e.message) || e)); }
+}
+// Connected (or back): after a restart, what was said on Discord meanwhile; then the site's
+// messages that did not get there.
+async function dcOnReady(fresh) {
+  try {
+    for (const t of Object.values(db.tournaments)) {
+      if (!t || !t.discord || chatLocked(t)) continue;
+      const L = dcLink(t);
+      if (!L) continue;
+      if (fresh && L.threadId) { try { await dcBot.joinThread(L.threadId); } catch (e) {} }
+      if (fresh && L.lastId) {
+        try {
+          const list = await dcBot.after(L.channelId, L.lastId, 50);
+          for (const d of list) { if (dcLink(t) !== L) break; dcOnMessage(Object.assign({ channel_id: L.channelId }, d)); }
+        } catch (e) { dcProblem(t, L, e); saveDB(); }
+      }
+      const since = Math.max(L.at || 0, now() - 30 * 60000);
+      for (const m of dcGlobal(t)) if ((m.at || 0) >= since && dcSendable(m) && !m.dcOut && !m.dcmh && !m.dcFail) dcQueue(t, m.id);
+    }
+  } catch (e) { console.log('Discord: ' + ((e && e.stack) || e)); }
+}
+// What the page gets: where it is linked; the last problem only for those who may change it.
+function dcView(t, withError) {
+  const L = dcLink(t);
+  if (!dcBot || !L) return null;
+  const v = { kind: L.kind, name: L.name, parentName: L.parentName || '', where: dcWhere(L), url: dcUrl(L), at: L.at };
+  if (withError && L.error) v.error = L.error;
+  return v;
+}
+// Discord's data no longer than needed (decision 105): copies from Discord after DC_KEEP_MS (and
+// any that cannot be read any more), the ids of the site's copies there, quotes of Discord messages;
+// when the chat closes, the link and the Discord mutes; a link that cannot be read (a new bot token).
+function dcSweepT(t, at) {
+  if (!t) return false;
+  const cut = at - DC_KEEP_MS;
+  let changed = false;
+  const list = t.chat && t.chat.global;
+  if (list && list.length) {
+    const keep = [];
+    for (const m of list) {
+      if (m.dcx && (m.at < cut || (DC_KEY && !dcUnseal(m.dcx)))) { changed = true; continue; }
+      if ((m.dcmx || m.dcmh) && (m.dcmAt || m.at) < cut) { delete m.dcmx; delete m.dcmh; delete m.dcmAt; changed = true; }
+      if (m.replyTo && m.replyTo.x && (m.replyTo.at || 0) < cut) { m.replyTo = { id: '', who: '', text: '(a message from Discord, removed after 30 days)' }; changed = true; }
+      keep.push(m);
+    }
+    if (keep.length !== list.length) { t.chat.global = keep; dcRev(t); }
+  }
+  const closed = chatLocked(t);
+  for (const k of Object.keys(t.chatMutes || {})) {
+    if (k.indexOf('dch:') === 0 && (closed || (DC_KEY && !dcUnseal(t.chatMutes[k].nameX)))) { delete t.chatMutes[k]; changed = true; }
+  }
+  if (t.discord && closed) {
+    dcUnlinkT(t);
+    tpush(t, 'System', 'The Discord chat link ended with the chat.');
+    changed = true;
+  } else if (t.discord && DC_KEY && !dcLink(t)) {
+    dcUnlinkT(t);
+    tpush(t, 'System', 'The Discord chat link was reset: it could not be read with the bot\u2019s new token. Link the chat again.');
+    dcNote(t, 'The global chat is no longer linked with Discord.');
+    changed = true;
+  }
+  return changed;
+}
+function dcSweepAll() {
+  let changed = false;
+  const at = now();
+  for (const t of Object.values(db.tournaments)) if (dcSweepT(t, at)) changed = true;
+  // webhooks sealed with an old bot token: the bot asks Discord for them again when it needs them
+  if (DC_KEY) for (const k of Object.keys(db.discordHooks || {})) if (!dcOpenJSON(db.discordHooks[k].x)) { delete db.discordHooks[k]; changed = true; }
+  if (changed) saveDB();
+}
+
 function teamOfCaptainToken(t, token) {
   if (!token) return null;
   for (const team of t.teams) if (team.captainToken === token) return team;
@@ -5407,7 +5790,8 @@ async function handleAPI(req, res, url) {
         const ap = t.publishApproval;
         view.pubRecord = { byName: ap.byName, at: ap.at, reqByName: ap.reqByName, reqAt: ap.reqAt };
       }
-      view.chatMutes = organizer ? Object.keys(t.chatMutes || {}).map(fid => ({ fafId: fid, name: (t.chatMutes[fid].name || fid), at: t.chatMutes[fid].at || 0 })) : undefined;
+      view.chatMutes = organizer ? Object.keys(t.chatMutes || {}).map(fid => ({ fafId: fid, at: t.chatMutes[fid].at || 0,
+        name: t.chatMutes[fid].nameX ? (dcUnseal(t.chatMutes[fid].nameX) || 'someone from Discord') : (t.chatMutes[fid].name || fid) })) : undefined;
       view.chatMutedMe = (sess && chatMuted(t, sess.fafId)) ? 1 : 0;
       // Who is banned from this tournament is organizer business, not a public list.
       view.bans = organizer ? banListOf(t.bans) : undefined;
@@ -5451,6 +5835,11 @@ async function handleAPI(req, res, url) {
       };
       // may switch player cards on or off (decision 101), the rule cards_switch applies
       if (isSiteAdmin(req) || (isDirector(req) && organizer)) view.viewer.cardsSwitch = 1;
+      // the Discord chat link (decision 104): where the global chat is linked, and who may change it
+      const mayDc = !!dcBot && mayLinkDiscord(t, req, tok);
+      const dcv = dcView(t, mayDc);
+      if (dcv) view.discordChat = dcv;
+      if (mayDc) view.viewer.discordLink = 1;
       // Hide prep from non-organizers: unpublished maps and unpublished pools.
       // Exception: a map that's already on screen somewhere (in a live veto or a round's
       // map pool) must keep its name, or players would see a raw id.
@@ -5598,13 +5987,26 @@ async function handleAPI(req, res, url) {
       return json(res, 200, { rooms: chatRoomsFor(t, req, tok), muted: chatMuted(t, (currentSession(req) || {}).fafId) ? 1 : 0 });
     }
 
+    // The Discord chat link (decision 104): the bot's state and where the chat can be linked.
+    if (sub === 'discord_channels' && method === 'GET') {
+      const dtok = url.searchParams.get('admin') || url.searchParams.get('token');
+      if (!mayLinkDiscord(t, req, dtok)) return json(res, 403, { error: 'Only site admins and tournament directors can link the chat with Discord' });
+      if (!dcBot) return json(res, 200, { status: { state: 'off', error: 'Discord is not set up on this site (DISCORD_BOT_TOKEN).' }, channels: [], link: null });
+      if (dcBot.ready()) { try { await dcBot.refreshMe(); } catch (e) {} }   // its roles may have changed
+      const taken = {};
+      for (const x of Object.values(db.tournaments)) { const xl = x && x.id !== t.id && !chatLocked(x) ? dcLink(x) : null; if (xl) taken[xl.channelId] = x.name; }
+      const channels = dcBot.ready() ? dcBot.linkable().map(c => (taken[c.id] ? Object.assign(c, { taken: taken[c.id] }) : c)) : [];
+      return json(res, 200, { status: dcBot.status(), channels, link: dcView(t, true) });
+    }
+
     if (sub === 'chat_read' && method === 'GET') {
       const tok = url.searchParams.get('token');
       const room = String(url.searchParams.get('room') || '');
       if (!chatAccess(t, req, room, tok)) return json(res, 403, { error: 'No access to this chat' });
       const since = parseInt(url.searchParams.get('since'), 10) || 0;
+      if (room === 'global' && dcSweepT(t, now())) saveDB();   // Discord's copies past their 30 days (decision 105)
       const all = (t.chat && t.chat[room]) || [];
-      const msgs = since ? all.filter(mm => mm.at > since) : all.slice(-200);
+      const msgs = (since ? all.filter(mm => mm.at > since) : all.slice(-200)).map(chatPlainMsg);
       // an organizer reading the room acknowledges any pending organizer ping
       if (t.chatPings && t.chatPings[room] && (isAdmin(t, tok, req) || isOrganizer(t, req))) {
         delete t.chatPings[room];
@@ -8118,6 +8520,7 @@ async function handleAPI(req, res, url) {
         saveDB();
         return json(res, 200, { ok: true, pinged: 1 });
       }
+      let pushed = null;   // the message that went in (it goes to Discord too, decision 104)
       // !roll — server rolls so nobody can fake it
       const rollMatch = /^!roll\b\s*(\d+)?(?:\s*-\s*(\d+))?/.exec(text);
       if (rollMatch) {
@@ -8127,7 +8530,8 @@ async function handleAPI(req, res, url) {
         if (!(hi > lo)) { lo = 1; hi = 100; }
         lo = Math.max(0, Math.min(lo, 1000000)); hi = Math.max(lo + 1, Math.min(hi, 1000000));
         const roll = lo + Math.floor(Math.random() * (hi - lo + 1));
-        t.chat[room].push({ id: uid(8), at: now(), fafId: sess ? sess.fafId : null, who, sys: 1, text: who + ' rolled ' + roll + ' (' + lo + '\u2013' + hi + ')' });
+        pushed = { id: uid(8), at: now(), fafId: sess ? sess.fafId : null, who, sys: 1, text: who + ' rolled ' + roll + ' (' + lo + '\u2013' + hi + ')' };
+        t.chat[room].push(pushed);
       } else {
         // Reply/quote: store only the id, author and a short snippet of the parent. Keeping a
         // snapshot rather than a live lookup means a reply still reads correctly after the
@@ -8135,13 +8539,8 @@ async function handleAPI(req, res, url) {
         let replyTo = null;
         if (b.replyTo) {
           const parent = (t.chat[room] || []).find(mm => mm.id === String(b.replyTo));
-          if (parent) {
-            replyTo = {
-              id: parent.id,
-              who: parent.who || '',
-              text: String(parent.text || '').slice(0, 140)
-            };
-          }
+          // a quote of a message from Discord is sealed and goes after 30 days (decision 105)
+          if (parent) replyTo = chatQuote(parent);
         }
         const msg = { id: uid(8), at: now(), fafId: sess ? sess.fafId : null, who, text };
         if (replyTo) msg.replyTo = replyTo;
@@ -8153,6 +8552,7 @@ async function handleAPI(req, res, url) {
           return json(res, 403, { error: '@everyone is organizers only \u2014 your message was not sent' });
         }
         t.chat[room].push(msg);
+        pushed = msg;
         if (wantsEveryone) {
           msg.everyone = 1;
           t.userPings = t.userPings || {};
@@ -8188,17 +8588,13 @@ async function handleAPI(req, res, url) {
         // per-user, per-room ping. The mentioned person sees a red badge until they open the room.
         const mentions = (text.match(/(?:^|\s)@([^\s@]{1,40})/g) || []).map(s => s.replace(/^\s*@/, '').toLowerCase());
         if (mentions.length) {
-          const byName = {};
-          for (const p of (t.players || [])) {
-            if (!p.fafId) continue;                       // only logged-in FAF players can be pinged
-            if (p.name) byName[p.name.toLowerCase()] = p.fafId;
-          }
           const pingedIds = new Set();
           for (const mraw of mentions) {
             if (mraw === 'everyone') continue;             // handled above
-            // match a name that starts with the typed token (so "@nug" hits "nuggets3858")
-            let hit = byName[mraw];
-            if (!hit) { for (const nm of Object.keys(byName)) { if (nm.startsWith(mraw)) { hit = byName[nm]; break; } } }
+            // the exact name, else one that starts with the typed token (so "@nug" hits "nuggets3858");
+            // only logged-in FAF players can be pinged (chatMentionPlayer, which Discord uses too)
+            const pl = chatMentionPlayer(t, mraw);
+            const hit = pl ? pl.fafId : null;
             if (hit && !(sess && hit === sess.fafId)) pingedIds.add(hit);  // don't ping yourself
           }
           if (pingedIds.size) {
@@ -8211,19 +8607,78 @@ async function handleAPI(req, res, url) {
         }
       }
       if (t.chat[room].length > CHAT_MAX) t.chat[room] = t.chat[room].slice(-CHAT_MAX);
+      // a global chat linked with Discord (decision 104): the message goes there too
+      if (pushed && room === 'global' && t.discord) dcQueue(t, pushed.id);
       saveDB();
+      return json(res, 200, { ok: true });
+    }
+
+    // ---- the Discord chat link (decision 104): site admins and tournament directors ----
+    if (sub === 'discord_link') {
+      if (!mayLinkDiscord(t, req, b.admin)) return json(res, 403, { error: 'Only site admins and tournament directors can link the chat with Discord' });
+      if (!dcBot) return bad(res, 'Discord is not set up on this site');
+      if (!dcBot.ready()) return bad(res, 'The Discord bot is not connected right now' + (dcBot.status().error ? ': ' + dcBot.status().error : ''));
+      if (chatLocked(t)) return bad(res, 'This tournament\u2019s chat is closed');
+      const pick = await dcBot.resolveTarget(b.channel);
+      if (pick.error) return bad(res, pick.error);
+      const takenBy = () => Object.values(db.tournaments).find(x => x && x.id !== t.id && !chatLocked(x) && dcLink(x) && dcLink(x).channelId === pick.id);
+      if (takenBy()) return bad(res, 'That ' + pick.kind + ' is linked with ' + takenBy().name + ' already');
+      if (dcLink(t) && dcLink(t).channelId === pick.id) return json(res, 200, { ok: true, link: dcView(t, true) });
+      // the webhook made (or found), and the newest message now: from there on, what is said there is the chat's
+      let lastId = null;
+      try {
+        await dcBot.prepare(pick.parentId);
+        if (pick.kind === 'thread') await dcBot.joinThread(pick.id);
+        const recent = await dcBot.rest('GET', '/channels/' + pick.id + '/messages?limit=1');
+        lastId = (recent && recent[0] && recent[0].id) || null;
+      } catch (e) {
+        return bad(res, 'The bot cannot use that ' + pick.kind + ': ' + e.message);
+      }
+      if (db.tournaments[t.id] !== t) return bad(res, 'The tournament was deleted meanwhile');
+      if (takenBy()) return bad(res, 'That ' + pick.kind + ' is linked with ' + takenBy().name + ' already');
+      // a tournament whose chat closed keeps no claim on it
+      for (const x of Object.values(db.tournaments)) if (x && x.id !== t.id && dcLink(x) && dcLink(x).channelId === pick.id) dcUnlinkT(x);
+      const old = dcLink(t);
+      const L = { channelId: pick.id, parentId: pick.parentId, threadId: pick.kind === 'thread' ? pick.id : null, kind: pick.kind, name: pick.name,
+        parentName: pick.parentName || '', guildId: dcBot.guildId(), at: now(), by: actorOf(req, b.admin).name, lastId };
+      dcPut(t, L);
+      // no channel names in the log or the chat: they are Discord's data (decision 105); the panel and the chat's bar show them
+      tlog(t, req, b.admin, old ? 'moved the Discord chat link to another Discord ' + L.kind : 'linked the global chat with a Discord ' + L.kind);
+      dcNote(t, 'The global chat is now linked with a Discord ' + L.kind + ': what is written here shows there, and the other way around.');
+      saveDB();
+      const page = siteOrigin() ? ' <' + siteOrigin() + '/t/' + t.id + '?tab=chat>' : '';
+      if (old) dcAnnounce(old, 'This ' + old.kind + ' is no longer linked with the chat of **' + DISCORD.quiet(t.name) + '** on FAF Tournaments.');
+      dcAnnounce(L, 'This ' + L.kind + ' is now linked with the global chat of **' + DISCORD.quiet(t.name) + '** on FAF Tournaments' + page + ': what is written here shows on the site, and the other way around.');
+      return json(res, 200, { ok: true, link: dcView(t, true) });
+    }
+    if (sub === 'discord_unlink') {
+      if (!mayLinkDiscord(t, req, b.admin)) return json(res, 403, { error: 'Only site admins and tournament directors can link the chat with Discord' });
+      if (!t.discord) return bad(res, 'The global chat is not linked with Discord');
+      const L = dcLink(t);
+      dcUnlinkT(t);
+      tlog(t, req, b.admin, 'unlinked the global chat from Discord');
+      dcNote(t, 'The global chat is no longer linked with Discord.');
+      saveDB();
+      if (L) dcAnnounce(L, 'This ' + L.kind + ' is no longer linked with the chat of **' + DISCORD.quiet(t.name) + '** on FAF Tournaments.');
       return json(res, 200, { ok: true });
     }
 
     // Organizer moderation: mute/unmute a FAF account, or delete a message.
     if (sub === 'chat_mute') {
       if (!canOrganize(t, req, b)) return json(res, 403, { error: 'Organizer rights required' });
-      const fid = String(b.fafId || '').trim();
+      let fid = String(b.fafId || '').trim();
       if (!fid) return bad(res, 'FAF id required');
+      // someone from Discord (decision 104): kept by a keyed hash of their account, the name sealed (decision 105)
+      const fromDc = /^dc:\d{5,25}$/.test(fid) || fid.indexOf('dch:') === 0;
+      if (/^dc:\d{5,25}$/.test(fid)) {
+        if (!DC_KEY) return bad(res, 'Discord is not set up on this site');
+        fid = 'dch:' + dcHash('u', fid.slice(3));
+      }
       t.chatMutes = t.chatMutes || {};
       if (b.unmute) { delete t.chatMutes[fid]; }
+      else if (fromDc) { t.chatMutes[fid] = { at: now(), nameX: dcSeal(String(b.name || 'someone from Discord').slice(0, 60)), dc: 1 }; }
       else { t.chatMutes[fid] = { at: now(), name: b.name || fid }; }
-      tlog(t, req, b.admin, (b.unmute ? 'unmuted' : 'muted') + ' ' + (b.name || fid) + ' in chat');
+      tlog(t, req, b.admin, (b.unmute ? 'unmuted' : 'muted') + ' ' + (fromDc ? 'someone from Discord' : (b.name || fid)) + ' in chat');
       saveDB();
       return json(res, 200, { ok: true, muted: b.unmute ? 0 : 1 });
     }
@@ -8232,6 +8687,13 @@ async function handleAPI(req, res, url) {
       if (!canOrganize(t, req, b)) return json(res, 403, { error: 'Organizer rights required' });
       const room = String(b.room || '');
       const had = (t.chat && t.chat[room]) ? t.chat[room].length : 0;
+      // its copy on Discord goes too (decision 104); a message from Discord only leaves the site
+      const delMsg = ((t.chat && t.chat[room]) || []).find(mm => mm.id === b.id);
+      const delL = room === 'global' ? dcLink(t) : null;
+      const delCopy = delMsg && delMsg.dcmx ? dcUnseal(delMsg.dcmx) : null;
+      if (delCopy && delL && dcBot) {
+        dcBot.unpost({ parentId: delL.parentId, threadId: delL.threadId }, delCopy).catch(e => console.log('Discord: ' + ((e && e.message) || e)));
+      }
       if (t.chat && t.chat[room]) t.chat[room] = t.chat[room].filter(mm => mm.id !== b.id);
       // Open chat panels only ask for messages newer than the last one they have, so they would
       // keep showing a deleted message. The room's revision tells them to load it again.
@@ -10436,6 +10898,22 @@ function serveCardImage(req, res, url) {
 }
 
 server.listen(PORT, () => console.log('FAF Tourney running on port ' + PORT));
+
+// The Discord bot (decision 104): only with a token (DISCORD_BOT_TOKEN, in the Dockhand stack like
+// the other secrets); DISCORD_GUILD_ID names the FAF server when the bot is in more than one.
+// DISCORD_API_BASE is for the tests' stand-in Discord only.
+if (process.env.DISCORD_BOT_TOKEN) {
+  dcBot = DISCORD.createBot({
+    token: process.env.DISCORD_BOT_TOKEN, guildId: process.env.DISCORD_GUILD_ID || '', api: process.env.DISCORD_API_BASE || '',
+    hookStore: dcHookStore, log: s => console.log(s),
+    on: { ready: fresh => { dcOnReady(fresh); }, message: dcOnMessage, update: dcOnUpdate, remove: dcOnRemove, gone: dcOnGone }
+  });
+  dcBot.start();
+}
+// Discord's data no longer than needed (decision 105): at the start, then every 15 minutes (and a
+// chat's own copies whenever it is read).
+dcSweepAll();
+setInterval(dcSweepAll, 15 * 60000).unref();
 
 // A deploy stops the old container with SIGTERM (Ctrl+C sends SIGINT). Without a handler Node
 // dies on the spot and a save still waiting out its 150ms debounce is lost, so write it now.

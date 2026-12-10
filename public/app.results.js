@@ -1322,6 +1322,8 @@ async function drawAdmin(el) {
 
   // Player cards (decision 101, app.cards.js): switched on by a site admin or a tournament director
   panel.cards = typeof pcardsAdminHTML === 'function' ? pcardsAdminHTML() : '';
+  // The Discord chat link (decision 104, app.discord.js): site admins and tournament directors link it
+  panel.discord = typeof dchatAdminHTML === 'function' ? dchatAdminHTML() : '';
 
   if (siteAdmin()) {
     panel.category = `<div class="panel section"><h2>Category <span class="muted small">(site admin only)</span></h2>
@@ -1394,7 +1396,7 @@ async function drawAdmin(el) {
   panel.proposalLock = typeof proposalLockNoticeHTML === 'function' ? (proposalLockNoticeHTML('format') + proposalLockNoticeHTML('maps', true)) : '';
   panel.hofWinners = (T.imported && T.viewer && T.viewer.hofWinners) ? importWinnersPanelHTML() : '';
   const order = {
-    info: ['share', 'publishing', 'hofWinners', 'details', 'setup', 'rewards', 'sponsors', 'streams', 'images', 'cards', 'series', 'category', 'danger'],
+    info: ['share', 'publishing', 'hofWinners', 'details', 'setup', 'rewards', 'sponsors', 'streams', 'images', 'cards', 'discord', 'series', 'category', 'danger'],
     format: ['proposalLock', 'format', 'seeding', 'playoffs', 'endEarly', 'ended', 'reporting', 'times', 'vetoes', 'fvetoes', 'notes'],
     signups: ['signups', 'rating', 'qualifiers'],
     people: ['organizers', 'casters', 'bans', 'mutes', 'names']
@@ -1412,6 +1414,7 @@ async function drawAdmin(el) {
   wirePlayoffSetup();
   wireImportWinners(el);
   if (typeof wirePcardsAdmin === 'function') wirePcardsAdmin(el);
+  if (typeof wireDchatAdmin === 'function') wireDchatAdmin(el);
 
   // Multi-day picker, two-way bound to the native date input beside it (see mountDayPicker).
   let _tdDayPick = null, _tdDayTimes = null;
@@ -2317,6 +2320,8 @@ function renderChatMessages(container, msgs) {
     const day = fmtDatePart(new Date(m.at), resolvedTZ());
     let divider = '';
     if (day !== lastDay) { divider = `<div class="chat-day"><span>${esc(day)}</span></div>`; lastDay = day; }
+    // a line about the Discord link (decision 104) is not a roll
+    if (m.sys && m.info) return divider + `<div class="chat-sys chat-info"><span class="chat-src-dc">Discord</span>${esc(m.text)} <span class="chat-time" title="${esc(full)}">${esc(time)}</span></div>`;
     if (m.sys) return divider + `<div class="chat-sys">\u{1F3B2} ${esc(m.text)} <span class="chat-time" title="${esc(full)}">${esc(time)}</span></div>`;
     const org = viewerIsOrganizer();
     // The quoted parent is a snapshot taken when the reply was posted, so it still reads
@@ -2325,12 +2330,12 @@ function renderChatMessages(container, msgs) {
       <span class="cq-who">${esc(m.replyTo.who)}</span><span class="cq-text">${esc(m.replyTo.text)}</span></div>` : '';
     return divider + `<div class="chat-msg${m.everyone ? ' chat-everyone' : ''}" data-mid="${esc(m.id)}">
       ${quote}
-      <span class="chat-who">${esc(m.who)}</span>${(() => {
+      <span class="chat-who">${esc(m.who)}</span>${typeof dchatMark === 'function' ? dchatMark(m) : ''}${(() => {
         const who = m.fafId && (T.players || []).find(p => p.fafId === m.fafId);
         return (who && who.discord) ? '<span class="chat-dc" title="' + esc(who.name) + ' on Discord">' + esc(who.discord) + '</span>' : '';
       })()}
-      <span class="chat-time" title="${esc(full)}">${esc(time)}</span>
-      <span class="chat-mod"><a href="#" data-chatreply="${esc(m.id)}" data-replywho="${esc(m.who)}" data-replytext="${esc(String(m.text || '').slice(0, 140))}" title="Reply to this message">reply</a>${org && m.fafId ? ` <a href="#" data-chatdel="${esc(m.id)}" title="Delete message">✕</a> <a href="#" data-chatmute="${esc(m.fafId)}" data-chatmutename="${esc(m.who)}" title="Mute ${esc(m.who)}">mute</a>` : ''}</span>
+      <span class="chat-time" title="${esc(full)}">${esc(time)}</span>${m.edited ? '<span class="chat-time">(edited)</span>' : ''}${org && m.dcFail ? '<span class="chat-dcfail" title="This message did not reach Discord">not on Discord</span>' : ''}
+      <span class="chat-mod"><a href="#" data-chatreply="${esc(m.id)}" data-replywho="${esc(m.who)}" data-replytext="${esc(String(m.text || '').slice(0, 140))}" title="Reply to this message">reply</a>${org && (m.fafId || m.dc) ? ` <a href="#" data-chatdel="${esc(m.id)}" title="Delete message">\u2715</a> <a href="#" data-chatmute="${esc(m.fafId || ('dc:' + m.dc.u))}" data-chatmutename="${esc(m.who)}" title="Mute ${esc(m.who)}">mute</a>` : ''}</span>
       <div class="chat-text">${highlightMentions(m.text)}</div>
     </div>`;
   }).join('') || '<div class="empty">No messages yet. Say hi, or type <code>!roll</code>.</div>';
@@ -2362,6 +2367,7 @@ async function mountChat(host, room, label, opts) {
 
   host.innerHTML = `<div class="chat-panel${inst.docked ? ' chat-panel-pinned chat-panel-docked' : ''}">
     <div class="chat-head"><span class="ch-label" title="${esc(label)}">${esc(label)}</span>${headRight}</div>
+    ${typeof dchatBarHTML === 'function' ? dchatBarHTML(room) : ''}
     <div class="chat-log js-chatlog"><div class="empty">Loading…</div></div>
     <div class="chat-replybar js-replybar" style="display:none">
       <span class="crb-label">Replying to</span> <span class="crb-who js-replywho"></span>
