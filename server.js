@@ -51,6 +51,7 @@ const { buildDraft, finishDraftIfDone, finalizeOpenTeams, formTeamsGrouped,
 const { mapById, publicMapView, secretNumbers, revealedSecrets, maskedMapView } = require('./lib/maps');
 // Captains chosen by a vote of the players, one captain at a time (decision 74).
 const CAPVOTE = require('./lib/capvote');
+const AUCTION = require('./lib/auction');
 // Wire the Swiss progression hook into the match core (see lib/match.js). Must come
 // after the swiss require above, since swissAfterReport is now imported, not hoisted.
 // A result in a fast-pairing Swiss first takes back a repeat the old fast pairing made (decision 62).
@@ -787,8 +788,8 @@ function noteDraftChain(t, divBefore) {
     tpush(t, 'System', 'The ' + prev + ' draft is complete. The ' + next + ' draft is waiting for its captains to be chosen.');
   } else if (d.auto) {
     const caps = divisionTeams(t, d.division).map(tm => { const p = playerById(t, tm.captainId); return p ? p.name : tm.name; });
-    tpush(t, 'System', 'The ' + prev + ' draft is complete. The ' + next + ' draft starts now, captained by '
-      + caps.join(', ') + ' (the ' + caps.length + ' highest rated of the players left).');
+    tpush(t, 'System', 'The ' + prev + ' draft is complete. The ' + next + (d.auction ? ' bounty auction is ready' : ' draft starts now') + ', captained by '
+      + caps.join(', ') + ' (the ' + caps.length + ' highest rated of the players left)' + (d.auction ? '. It starts when the organizer starts it.' : '.'));
   }
 }
 
@@ -814,7 +815,8 @@ function noteVoteEvents(t, events) {
     } else if (e.kind === 'done') {
       if (!v.cfg.autoDraft) tpush(t, 'System', capVoteLabel(t, v) + ' is over: ' + v.seats.map(id => capVoteWho(t, id)).join(', ') + '. The draft starts when the organizer starts it.');
     } else if (e.kind === 'drafting') {
-      tpush(t, 'System', 'The captains are ' + v.seats.map(id => capVoteWho(t, id)).join(', ') + ' (by vote, in seed order). The draft starts now.');
+      tpush(t, 'System', 'The captains are ' + v.seats.map(id => capVoteWho(t, id)).join(', ') + ' (by vote, in seed order). '
+        + (t.draft && t.draft.auction ? 'The bounty auction is ready: it starts when the organizer starts it.' : 'The draft starts now.'));
     } else if (e.kind === 'failedBack') {
       tpush(t, 'System', capVoteLabel(t, v) + " stopped: there was nobody left for a captain's place. "
         + (v.division > 1 ? 'The organizer chooses how the ' + divisionName(t, v.division) + ' captains are picked.' : 'Signups are open again.'));
@@ -832,6 +834,65 @@ function sweepCapVote(t) {
   if (!ev.length) return false;
   noteVoteEvents(t, ev);
   return true;
+}
+
+// ---------- the bounty auction (decision 103, lib/auction.js) ----------
+function auctionLabel(t) {
+  const d = t.draft && t.draft.division;
+  return (d && divisionsOn(t) ? divisionName(t, d) + ' bounty auction' : 'Bounty auction');
+}
+function dollars(n) { return '$' + String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ','); }
+// What the auction did, for the log. Bids are not logged one by one: the sale says what it came to.
+function noteAuctionEvents(t, events, names) {
+  const L = auctionLabel(t);
+  const who = id => { const p = playerById(t, id); return p ? p.name : ((names && names[id]) || '?'); };
+  for (const e of events) {
+    if (e.kind === 'started') {
+      const A = t.draft.auction;
+      const odd = A.base.filter(id => A.start[id] !== A.cfg.budget).map(id => tTeamName(t, id) + ' ' + dollars(A.start[id]));
+      tpush(t, 'System', L + ' started: ' + A.base.length + ' captains with ' + dollars(A.cfg.budget) + ' each' + (odd.length ? ' (' + odd.join(', ') + ')' : '')
+        + ', minimum raise ' + dollars(A.cfg.minRaise) + ', ' + A.cfg.nominateSecs + ' s to put a player up, ' + A.cfg.bidSecs + ' s of bidding after each bid.');
+    } else if (e.kind === 'nominated' && e.auto) {
+      tpush(t, 'System', L + ': ' + tTeamName(t, e.lot.by) + ' did not put anyone up in time, so the highest rated player left, ' + who(e.lot.playerId) + ', is up for ' + dollars(e.lot.bid) + '.');
+    } else if (e.kind === 'sold') {
+      const s = e.sale;
+      tpush(t, 'System', L + ': ' + who(s.playerId) + ' to ' + tTeamName(t, s.teamId) + ' for ' + dollars(s.price)
+        + (s.by !== s.teamId ? ', put up by ' + tTeamName(t, s.by) : '')
+        + (e.why === 'alone' ? ' (nobody else could bid)' : e.why === 'organizer' ? ' (bidding ended by an organizer)' : '') + '.');
+    } else if (e.kind === 'takenBack') {
+      tpush(t, 'System', L + ': ' + who(e.lot.playerId) + (e.why === 'removed' ? ' left the tournament while up for bidding' : ' was taken back unsold') + '; ' + tTeamName(t, e.lot.by) + ' puts a player up again.');
+    } else if (e.kind === 'undone') {
+      tpush(t, 'System', L + ': the sale of ' + who(e.sale.playerId) + ' to ' + tTeamName(t, e.sale.teamId) + ' (' + dollars(e.sale.price) + ') was undone; '
+        + tTeamName(t, e.sale.by) + ' puts a player up again.');
+    } else if (e.kind === 'done') {
+      tpush(t, 'System', L + ' is over.');
+    }
+  }
+}
+// After the auction moved: log it, and when it is over hand on (the draft is done, or the next division drafts).
+function afterAuction(t, events) {
+  if (!events.length) return false;
+  const divBefore = (t.draft && t.draft.division) || 0;
+  noteAuctionEvents(t, events);
+  if (events.some(e => e.kind === 'done')) {
+    finishDraftIfDone(t);
+    noteDraftChain(t, divBefore);
+    sweepCapVote(t);
+  }
+  return true;
+}
+// Apply the auction's clock to t; true if anything changed.
+function sweepAuction(t) {
+  if (!(t.draft && t.draft.auction)) return false;
+  return afterAuction(t, AUCTION.sweep(t, Date.now()));
+}
+// The auction as the page gets it: all of it is public, plus each team's empty places and highest bid.
+function auctionView(t) {
+  const A = t.draft && t.draft.auction;
+  if (!A) return null;
+  const teams = {};
+  for (const id of A.base) teams[id] = { open: AUCTION.openOf(t, id), max: AUCTION.maxBidOf(t, A, id) };
+  return Object.assign({}, A, { teams, minBid: AUCTION.MIN_BID, division: t.draft.division || 0 });
 }
 
 // ---------- predictions ----------
@@ -3060,7 +3121,7 @@ function publicView(t) {
       return Object.assign({ division: i + 2 }, divisionCaptainCfg(t, i + 2), { vote: vc });
     }) : null,
     // division drafts already finished, so the page can offer to take back their last pick
-    draftDone: (t.draftDone || []).map(d => ({ division: d.division || 0, picks: d.current || 0, later: d.later ? 1 : 0 })),
+    draftDone: (t.draftDone || []).map(d => ({ division: d.division || 0, picks: d.current || 0, later: d.later ? 1 : 0, auction: d.auction || undefined })),
     imported: t.imported || false,
     // Challonge imports: source format, per-group tables, final placements, and whether the event
     // had no reproducible bracket (free-for-all / round robin / group-only).
@@ -5025,6 +5086,14 @@ async function handleAPI(req, res, url) {
             out.push({ tId: t.id, tName: t.name, type: 'vote', tab: draftTab, text: 'Vote for captain ' + (cvv.round.seat + 1) + ' of ' + cvv.cfg.count });
           }
         }
+        // the bounty auction (decision 103): this captain's turn to put a player up
+        if (t.draft && t.draft.auction) {
+          if (sweepAuction(t)) saveDB();
+          const au = AUCTION.auctionOf(t);
+          if (au && au.state === 'nominate' && capTeam && au.turn === capTeam.id) {
+            out.push({ tId: t.id, tName: t.name, type: 'auction', tab: 'auction', text: 'Put a player up in the bounty auction' });
+          }
+        }
         // map-veto step
         if (capTeam && Array.isArray(t.matches)) {
           for (const m of t.matches) {
@@ -5180,6 +5249,8 @@ async function handleAPI(req, res, url) {
     const sub = parts[3] || '';
     // a captain vote runs on the server's clock (decision 74): close whatever ran out before anything else
     if (sweepCapVote(t)) saveDB();
+    // and so does a bounty auction (decision 103)
+    if (sweepAuction(t)) saveDB();
 
     if (method === 'GET' && !sub) {
       const tok = url.searchParams.get('token');
@@ -5243,6 +5314,11 @@ async function handleAPI(req, res, url) {
       // organizer also gets who would vote and be voted for if a vote started now.
       const runningVote = CAPVOTE.currentVote(t);
       if (runningVote && runningVote.state === 'open' && runningVote.round) view.serverNow = Date.now();
+      // a bounty auction (decision 103): its clock the same way, and each team's room and highest bid
+      const runningAuc = AUCTION.auctionOf(t);
+      if (runningAuc && (runningAuc.state === 'nominate' || runningAuc.state === 'bidding')) view.serverNow = Date.now();
+      if (t.draft && t.draft.auction) view.draft = Object.assign({}, view.draft, { auction: auctionView(t) });
+      if (t.auction) view.auction = AUCTION.auctionCfgOf(t);
       const cv = CAPVOTE.viewFor(t, signedUpId);
       if (cv) view.capVotes = cv;
       if (organizer && t.formation === 'draft') {
@@ -5464,6 +5540,12 @@ async function handleAPI(req, res, url) {
       const area = PROPOSAL_MAP_SUBS.indexOf(sub) >= 0 ? 'maps' : PROPOSAL_FORMAT_SUBS.indexOf(sub) >= 0 ? 'format' : null;
       const lock = area ? proposalLockRefusal(t, req, area) : null;
       if (lock) return json(res, 403, { error: lock });
+    }
+
+    // The bounty auction alone (decision 103), for the page's once-a-second look while it runs: the
+    // whole tournament every second would be a lot to send to everyone watching.
+    if (method === 'GET' && sub === 'auction') {
+      return json(res, 200, { serverNow: Date.now(), status: t.status, auction: auctionView(t) });
     }
 
     if (method === 'GET' && sub === 'predictions') {
@@ -6546,6 +6628,8 @@ async function handleAPI(req, res, url) {
         // in a captain vote (decision 74): their vote goes, so do the votes for them, and a
         // captain already elected frees the place for another round
         if (t.capVotes) noteVoteEvents(t, CAPVOTE.playerRemoved(t, p.id, Date.now()));
+        // in a bounty auction (decision 103): put up for bidding, they are taken back unsold
+        if (t.draft && t.draft.auction) noteAuctionEvents(t, AUCTION.playerRemoved(t, p.id, Date.now()), { [p.id]: p.name });
         if (t.status === 'draft' && t.draft && !t.draft.done) {
           // if fewer players remain than scheduled picks, trim the tail of the pick order
           // (only players the draft can take count: not those the check-in left out)
@@ -8833,6 +8917,7 @@ async function handleAPI(req, res, url) {
           tpush(t, 'System', noShows.length + ' player' + (noShows.length === 1 ? ' had' : 's had') + ' not checked in and ' + (noShows.length === 1 ? 'is' : 'are')
             + ' left out of the draft: ' + noShows.map(p => p.name).join(', ') + '.');
         }
+        if (t.draft && t.draft.auction) tpush(t, 'System', auctionLabel(t) + ' ready: ' + capIds.length + ' captains with ' + dollars(t.draft.auction.cfg.budget) + ' each. It starts when the organizer starts it.');
         noteDraftChain(t, div);
         saveDB();
         return json(res, 200, { ok: true });
@@ -9461,8 +9546,103 @@ async function handleAPI(req, res, url) {
       return json(res, 200, { ok: true });
     }
 
+    // ---- the bounty auction (decision 103, lib/auction.js) ----
+    // The settings, before the draft (or before a later division's draft is built). Turning it off
+    // makes the draft a pick draft again.
+    if (sub === 'set_auction') {
+      if (!canOrganize(t, req, b)) return json(res, 403, { error: 'Organizer rights required' });
+      if (t.formation !== 'draft') return bad(res, 'Only a captains draft can be a bounty auction');
+      const before = t.status === 'signup' || (t.status === 'draft' && t.draft && (t.draft.waiting || t.draft.voting));
+      if (!before) return bad(res, 'The auction settings can only be changed before the draft starts');
+      const c = AUCTION.cleanAuctionCfg(b, t.auction);
+      if (c.error) return bad(res, c.error);
+      const wasOn = AUCTION.auctionOn(t);
+      t.auction = c.cfg;
+      if (wasOn !== AUCTION.auctionOn(t)) tlog(t, req, b.admin, AUCTION.auctionOn(t) ? 'made the draft a bounty auction' : 'made the draft a pick draft again (no auction)');
+      saveDB();
+      return json(res, 200, { ok: true, auction: AUCTION.auctionCfgOf(t) });
+    }
+    // the organizer's controls: start, pause, resume, sell now, take back the lot, undo the last sale
+    if (sub === 'auction_ctl') {
+      if (!canOrganize(t, req, b)) return json(res, 403, { error: 'Organizer rights required' });
+      const A = t.draft && t.draft.auction;
+      if (!A || (t.status !== 'draft' && t.status !== 'drafted') || t.draft.waiting || t.draft.voting) return bad(res, 'No bounty auction is running');
+      const op = String(b.op || '');
+      const lot = A.lot ? A.lot : null;
+      const last = A.sales.length ? A.sales[A.sales.length - 1] : null;
+      const ev = [];
+      const err = AUCTION.control(t, A, op, Date.now(), ev);
+      if (err) return bad(res, err);
+      const pn = id => { const p = playerById(t, id); return p ? p.name : '?'; };
+      const what = {
+        start: 'started the ' + auctionLabel(t).toLowerCase(), pause: 'paused the ' + auctionLabel(t).toLowerCase(), resume: 'resumed the ' + auctionLabel(t).toLowerCase(),
+        sell: 'ended the bidding on ' + (lot ? pn(lot.playerId) : '?') + ' now', takeback: 'took ' + (lot ? pn(lot.playerId) : '?') + ' back unsold',
+        undo: 'undid the last sale (' + (last ? pn(last.playerId) + ' to ' + tTeamName(t, last.teamId) + ', ' + dollars(last.price) : '?') + ')'
+      }[op];
+      if (what) tlog(t, req, b.admin, what);
+      afterAuction(t, ev);
+      saveDB();
+      return json(res, 200, { ok: true, auction: auctionView(t) });
+    }
+    // A captain's money: before the start, or while it is paused between players (organizers).
+    if (sub === 'auction_money') {
+      if (!canOrganize(t, req, b)) return json(res, 403, { error: 'Organizer rights required' });
+      const A = AUCTION.auctionOf(t);
+      if (!A) return bad(res, 'No bounty auction is running');
+      const tid = String(b.teamId || '');
+      const err = AUCTION.setMoney(t, A, tid, b.amount);
+      if (err) return bad(res, err);
+      tlog(t, req, b.admin, 'set the auction money of ' + tTeamName(t, tid) + ' to ' + dollars(A.money[tid]));
+      saveDB();
+      return json(res, 200, { ok: true, auction: auctionView(t) });
+    }
+    // Put a player up: the captain whose turn it is, or an organizer for them.
+    if (sub === 'auction_nominate') {
+      const A = AUCTION.auctionOf(t);
+      if (!A) return bad(res, 'No bounty auction is running');
+      const capTeam = teamOfSession(t, req);
+      const admin = canOrganize(t, req, b);
+      let teamId = null;
+      if (capTeam && A.base.indexOf(capTeam.id) >= 0 && (capTeam.id === A.turn || !admin)) teamId = capTeam.id;
+      else if (admin) teamId = A.turn;
+      else return json(res, 403, { error: 'Only the captains can put players up' });
+      const ev = [];
+      const err = AUCTION.nominate(t, A, teamId, String(b.playerId || ''), b.amount, Date.now(), ev, false);
+      if (err) return bad(res, err);
+      if (!(capTeam && capTeam.id === teamId)) {
+        const p = playerById(t, String(b.playerId || ''));
+        tlog(t, req, b.admin, 'put ' + (p ? p.name : '?') + ' up for ' + tTeamName(t, teamId) + ' (for ' + dollars(ev[0] && ev[0].lot ? ev[0].lot.bid : 1) + ')');
+      }
+      afterAuction(t, ev);
+      saveDB();
+      return json(res, 200, { ok: true, auction: auctionView(t) });
+    }
+    // A bid: a captain for their own team, or an organizer for the team they name.
+    if (sub === 'auction_bid') {
+      const A = AUCTION.auctionOf(t);
+      if (!A) return bad(res, 'No bounty auction is running');
+      const capTeam = teamOfSession(t, req);
+      const admin = canOrganize(t, req, b);
+      let teamId = null;
+      if (b.teamId && admin) teamId = String(b.teamId);
+      else if (capTeam) teamId = capTeam.id;
+      else return json(res, 403, { error: 'Only the captains can bid' });
+      const ev = [];
+      const lotNow = A.lot;
+      const err = AUCTION.bid(t, A, teamId, b.lot, b.amount, Date.now(), ev);
+      if (err) return bad(res, err);
+      if (!(capTeam && capTeam.id === teamId)) {
+        const p = lotNow ? playerById(t, lotNow.playerId) : null;
+        tlog(t, req, b.admin, 'bid ' + dollars(parseInt(b.amount, 10)) + ' on ' + (p ? p.name : '?') + ' for ' + tTeamName(t, teamId));
+      }
+      afterAuction(t, ev);
+      saveDB();
+      return json(res, 200, { ok: true, auction: auctionView(t) });
+    }
+
     if (sub === 'pick') {
       if (t.status !== 'draft' || !t.draft) return bad(res, 'No draft in progress');
+      if (t.draft.auction) return bad(res, 'This draft is a bounty auction: the captains bid for their players');
       const d = t.draft;
       if (d.waiting) return bad(res, 'The ' + divisionName(t, d.division) + ' draft has not started yet - its captains are still to be chosen');
       if (d.voting) return bad(res, 'The captains are still being voted for');
@@ -9493,6 +9673,7 @@ async function handleAPI(req, res, url) {
 
     if (sub === 'undo_pick') {
       if ((t.status !== 'draft' && t.status !== 'drafted') || !t.draft) return bad(res, 'No draft in progress');
+      if (t.draft.auction || (t.draftDone || []).some(d => d.auction)) return bad(res, 'This draft is a bounty auction: undo the last sale on the Auction tab');
       let d = t.draft;
       // The last pick made belongs to the division above when this division is still waiting for
       // its captains, or has not picked anyone yet. Taking it back reopens that draft and takes

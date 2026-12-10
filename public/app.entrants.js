@@ -1557,7 +1557,7 @@ function divisionsPanelHTML(admin) {
 function readyPanelHTML(admin) {
   let html = '';
   if (T.status === 'drafted' && admin) {
-    const canUndoLast = T.draft && T.draft.current > 0;
+    const canUndoLast = T.draft && T.draft.current > 0 && !T.draft.auction;
     html += `<div class="panel section"><h2>Ready</h2>
       <p class="muted small">${T.competition === 'ffa' ? 'Starting creates the round-1 FFA lobbies.' : 'Starting opens the best-of configuration for each round.'}</p>
       <button class="btn primary" id="startBracket">Start ${T.competition === 'ffa' || T.bracketType === 'swiss' ? 'rounds' : 'bracket'}</button>
@@ -1621,6 +1621,7 @@ function drawTeams(el, opts) {
             <div id="capCount" class="cap-count"></div>
           </div>
           ${divs ? laterDivisionsHTML() : ''}
+          ${typeof aucSettingsHTML === 'function' ? aucSettingsHTML() : ''}
           ${(() => {
             const lv = divs ? 'Close signups &amp; start the ' + esc(divisionNameOf(1)) + ' captain vote' : 'Close signups &amp; start the captain vote';
             const ld = divs ? 'Close signups &amp; start the ' + esc(divisionNameOf(1)) + ' draft' : 'Close signups &amp; start draft';
@@ -1730,6 +1731,8 @@ function drawTeams(el, opts) {
   // the settings for division 2 and below, on the signup panel
   const paintDivHints = wireLaterDivisions(el);
   // captain-selection mode (manual vs top-N-by-rating)
+  // how the captains get their players: picks, or the bounty auction (decision 103)
+  if (typeof wireAucSettings === 'function') wireAucSettings(el);
   const capModeSel = document.getElementById('capMode');
   if (capModeSel) {
     const ratingWrap = document.getElementById('capRatingWrap');
@@ -1958,7 +1961,8 @@ function drawTeams(el, opts) {
   const dp = document.getElementById('draftPool');
   if (dp) {
     const turnTeam = T.draft ? T.draft.order[T.draft.current] : null;
-    const canPick = viewerIsAdmin() || (T.viewer && T.viewer.teamId && T.viewer.teamId === turnTeam);
+    // a bounty auction (decision 103) has no picks: its players are bought on the Auction tab
+    const canPick = !(T.draft && T.draft.auction) && (viewerIsAdmin() || (T.viewer && T.viewer.teamId && T.viewer.teamId === turnTeam));
     // the pool: not the players the check-in left out, nor requests never approved
     const free = T.players.filter(p => !p.teamId && !p.pending && !p.noShow).sort((a, b) => (b.rating || 0) - (a.rating || 0));
     if (!free.length) {
