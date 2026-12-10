@@ -52,6 +52,7 @@ function draftTabBodyHTML(d, admin) {
   if (cur != null && here) {
     if (v && v.state !== 'drafting') html += capVotePanelHTML(d, v, admin);
     else if (T.draft.waiting) html += waitingDivisionHTML(admin);
+    else if (T.draft.auction) html += aucLineHTML();   // the bounty auction has its own tab (decision 103)
     else html += draftTurnHTML(admin) + draftPickOrderHTML();
   } else if (cur != null && divs && (d || 1) > cur) {
     html += upcomingDivisionHTML(d || 1, admin);
@@ -120,6 +121,7 @@ function playersLeftAfterCurrent() {
 
 function wireDraftTab(el, d) {
   el.querySelectorAll('[data-dtview]').forEach(b => b.onclick = () => { setDtView(b.dataset.dtview); redrawInPlace(); });
+  el.querySelectorAll('[data-goto]').forEach(a => a.onclick = e => { e.preventDefault(); currentTab = a.dataset.goto; syncTabURL(); drawTournament(); });
   const all = document.getElementById('dtAll');
   if (all) drawPlayers(all);
   wireCapVote(el, d);

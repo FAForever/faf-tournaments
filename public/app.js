@@ -250,7 +250,7 @@ function myToken() { return adminToken() || capToken(); }
 // `?streamer=<token>` share link; it is a FAF-account role now, so there is nothing to carry.
 function viewToken() { return myToken(); }
 
-const VALID_TABS = ['overview', 'news', 'chat', 'players', 'teams', 'teams2', 'teams3', 'teams4', 'bracket', 'bracket2', 'bracket3', 'bracket4', 'matches', 'schedule', 'stats', 'maps', 'vetoes', 'standings', 'predictions', 'admin', 'log'];
+const VALID_TABS = ['overview', 'news', 'chat', 'players', 'teams', 'teams2', 'teams3', 'teams4', 'bracket', 'bracket2', 'bracket3', 'bracket4', 'matches', 'schedule', 'stats', 'maps', 'vetoes', 'standings', 'predictions', 'admin', 'log', 'auction'];
 let pendingOrganizerClaim = null; // { id, token } — set when an ?admin= link is opened
 function captureTokensFromURL() {
   const id = tourneyId();
@@ -1302,7 +1302,7 @@ function typeLine(t) {
   const swissTail = (t.bracketType === 'swiss' && stageTwoOn(t))
     ? ' \u2192 ' + (t.stage2.type === 'double' ? (t.stage2.split ? 'split double' : 'double') : 'single') + '-elim playoffs'
     : ep ? ' \u2192 top ' + ep.cut + ' ' + ep.type + '-elim playoffs' : '';
-  const form = t.teamSize === 1 ? '1v1' : t.teamSize + 'v' + t.teamSize + ' · ' + (t.formation === 'draft' ? 'captains draft' : t.formation === 'open' ? 'open teams' : 'premade');
+  const form = t.teamSize === 1 ? '1v1' : t.teamSize + 'v' + t.teamSize + ' · ' + (t.formation === 'draft' ? (t.auction && t.auction.on ? 'captains draft (bounty auction)' : 'captains draft') : t.formation === 'open' ? 'open teams' : 'premade');
   // A tournament created from a named preset says so: it is the format's identity, and only a
   // global tournament director can have made it.
   const head = t.presetName ? t.presetName + ' · ' : '';

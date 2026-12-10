@@ -1601,6 +1601,8 @@ function myTurnInfo() {
       return { text: 'Waiting on ' + ((nm && nm.name) || 'a seed') + ' to choose their opponent.', tab: 'bracket', cta: 'View picks' };
     }
   }
+  // 1. the bounty auction (decision 103): your turn to put a player up, or a player you can bid on
+  if (typeof aucTurnInfo === 'function') { const ai = aucTurnInfo(); if (ai) return ai; }
   // 1. captain's draft pick
   if (T.status === 'draft' && T.draft && T.draft.order && !T.draft.waiting && !T.draft.voting) {
     const turnTeam = T.draft.order[T.draft.current];
@@ -1739,6 +1741,12 @@ function drawTournament() {
     if (currentTab === 'players') { currentTab = 'teams'; syncTabURL(); }
   }
   if (isDraftTab(currentTab) && currentTab !== 'teams' && !tabs.includes(currentTab)) { currentTab = 'teams'; syncTabURL(); }
+  // the bounty auction (decision 103): its own tab, after the draft's
+  if (typeof auctionTabOn === 'function' && auctionTabOn()) {
+    let at = tabs.indexOf('teams');
+    while (at >= 0 && at + 1 < tabs.length && isDraftTab(tabs[at + 1])) at++;
+    tabs.splice(at + 1, 0, 'auction');
+  }
   // King / Prince: one bracket tab per division
   if (divisionsOnT()) for (let d = 2; d <= T.divisions; d++) tabs.push(divisionTab(d));
   // Vetoes tab appears once the bracket is running and vetoes are enabled - EITHER kind.
@@ -1786,6 +1794,7 @@ function drawTournament() {
     }
     if (tb === 'predictions') return 'Predictions';
     if (tb === 'schedule') return 'Schedule';
+    if (tb === 'auction') return 'Auction';
     return tb;
   };
 
@@ -1831,11 +1840,18 @@ function drawTournament() {
             const n = predictBadgeCount();
             if (n > 0) badge = { quiet: n };
           }
+          // the bounty auction (decision 103): a live dot while it runs, "!" when it is your turn to put a player up
+          let live = '';
+          if (tb === 'auction' && typeof aucLive === 'function') {
+            const A = aucLive();
+            if (A && (A.state === 'nominate' || A.state === 'bidding')) live = '<span class="tab-live" title="Live"></span>';
+            if (A && A.state === 'nominate' && aucMine(A) && A.turn === aucMine(A) && tb !== currentTab) badge = '!';
+          }
           const badgeHtml = !badge ? ''
             : (typeof badge === 'object'
                 ? '<span class="tab-badge quiet">' + (badge.quiet > 9 ? '9+' : badge.quiet) + '</span>'
                 : '<span class="tab-badge">' + badge + '</span>');
-          return `<button class="tab ${tb === currentTab ? 'active' : ''}" data-tab="${tb}">${esc(tabLabel(tb))}${badgeHtml}</button>`;
+          return `<button class="tab ${tb === currentTab ? 'active' : ''}" data-tab="${tb}">${live}${esc(tabLabel(tb))}${badgeHtml}</button>`;
         }).join('')}
       </div>
       ${proposalBannerHTML(admin)}
@@ -1915,6 +1931,7 @@ function drawTournament() {
   else if (currentTab === 'maps') drawMaps(body);
   else if (currentTab === 'standings') drawStandings(body);
   else if (currentTab === 'admin') drawAdmin(body);
+  else if (currentTab === 'auction') drawAuction(body);
 
   // The chat dock follows the data and the open tab (it hides on the Chat tab), and the redraw
   // has just rebuilt every "keep open on the right" button: repaint them all.
@@ -2282,7 +2299,9 @@ function drawOverview(el) {
     const dTab = draftTabKey(T.draft.division || 0);
     const dLbl = draftMergedT() ? draftTabLabel(T.draft.division || 0) : 'Draft';
     const cv = (typeof capVoteNow === 'function') ? capVoteNow() : null;
-    if (cv) {
+    if (T.draft.auction && !T.draft.waiting && !T.draft.voting && typeof aucLineHTML === 'function') {
+      html += aucLineHTML();
+    } else if (cv) {
       html += `<div class="draft-turn">${divName ? esc(divName) + ' captain vote' : 'Captain vote'} ${cv.state === 'done' ? 'is over - the draft starts when the organizer starts it' : 'in progress - captain ' + ((cv.round ? cv.round.seat : 0) + 1) + ' of ' + cv.cfg.count}. Follow it in the <a href="#" data-goto="${dTab}">${esc(dLbl)}</a> tab.</div>`;
     } else if (T.draft.waiting) {
       html += `<div class="draft-turn">${esc(divName)} draft next - the organizer is choosing its captains. Follow it in the <a href="#" data-goto="${dTab}">${esc(dLbl)}</a> tab.</div>`;
