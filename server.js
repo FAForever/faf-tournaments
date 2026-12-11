@@ -388,6 +388,9 @@ function hasCasterRole(req) {
 }
 // Who may use /casters: the role, site admins (powers on) and the global tournament directors.
 function mayUseCasters(req) { return hasCasterRole(req) || isSiteAdmin(req) || isDirector(req); }
+// Who may assign a caster to a tournament, or take one off, from /casters (decision 108): site
+// admins and tournament directors, on any tournament the page lists.
+function mayAssignCasters(req) { return isSiteAdmin(req) || isDirector(req); }
 // The drafts /casters shows, the same for everyone who may use it: what a tournament director sees
 // (not someone's proposal still being written, which a site admin would see elsewhere).
 function casterDraftCtx(req) {
@@ -5435,6 +5438,11 @@ async function handleAPI(req, res, url) {
     sweepProposals();
     const fid = sess.fafId;
     const ctx = casterDraftCtx(req);
+    // site admins and directors assign casters (decision 108): the casters (the role) to pick from,
+    // and per tournament who of them may still be put on it (not casting it, not playing in it)
+    const manage = mayAssignCasters(req);
+    const roster = manage ? Object.keys(db.casterAllowed).map(cf => ({ fafId: cf, name: db.casterAllowed[cf].name || ('FAF ' + cf) }))
+      .sort((x, y) => String(x.name).localeCompare(String(y.name))) : null;
     const list = Object.values(db.tournaments)
       .filter(t => !t.archived && !t.imported && (t.published !== false || canSeeDraft(t, ctx)))
       .map(t => {
@@ -5457,10 +5465,11 @@ async function handleAPI(req, res, url) {
           casters,
           mine: mine ? 1 : 0,
           plays: plays ? 1 : 0,
-          canJoin: (!over && !plays && !mine) ? 1 : 0
+          canJoin: (!over && !plays && !mine) ? 1 : 0,
+          assignable: (manage && !over) ? roster.map(c => c.fafId).filter(cf => !casters.some(c => c.fafId === cf) && !(t.players || []).some(p => p.fafId === cf)) : undefined
         };
       });
-    return json(res, 200, { me: { fafId: fid, name: sess.fafName || '' }, role: hasCasterRole(req) ? 1 : 0, list });
+    return json(res, 200, { me: { fafId: fid, name: sess.fafName || '' }, role: hasCasterRole(req) ? 1 : 0, manage: manage ? 1 : 0, roster: roster || undefined, list });
   }
 
   if (parts.length === 2 && parts[1] === 'halloffame' && method === 'GET') {
@@ -8096,6 +8105,43 @@ async function handleAPI(req, res, url) {
       saveDB();
       tlog(t, req, null, 'signed up to cast this tournament');
       audit(req, 'caster_added', { tournamentId: t.id, tournamentName: t.name, detail: t.casterNames[sess.fafId] + ' (' + sess.fafId + '), signed up on the casters page' });
+      return json(res, 200, { ok: true });
+    }
+
+    // ---- site admins and directors assign casters (decision 108), from /casters ----
+    // Anyone with the caster role, on any tournament the page lists, by the same rules as signing up
+    // (not one they play in, not once it is over); and take any caster off one, also where a
+    // director has no organizer rights (a community tournament).
+    if (sub === 'caster_assign') {
+      if (!mayAssignCasters(req)) return json(res, 403, { error: 'Only site admins and tournament directors can assign casters' });
+      if (t.archived || t.imported) return bad(res, 'There is nothing to cast in this tournament');
+      if (t.published === false && !canSeeDraft(t, casterDraftCtx(req))) return json(res, 404, { error: 'Tournament not found' });
+      if (t.status === 'finished' || t.abandoned) return bad(res, 'This tournament is over');
+      const fid = String(b.fafId || '').trim();
+      const role = fid ? db.casterAllowed[fid] : null;
+      if (!role) return bad(res, 'Pick someone with the caster role');
+      if ((t.players || []).some(p => p.fafId === fid)) return bad(res, role.name + ' plays in this tournament, so cannot cast it');
+      if (!Array.isArray(t.casterFafIds)) t.casterFafIds = [];
+      if (t.casterFafIds.indexOf(fid) >= 0) return bad(res, role.name + ' casts this tournament already');
+      t.casterFafIds.push(fid);
+      t.casterNames = t.casterNames || {};
+      t.casterNames[fid] = cleanName(role.name, 60) || ('FAF ' + fid);
+      saveDB();
+      tlog(t, req, null, 'assigned ' + t.casterNames[fid] + ' as caster');
+      audit(req, 'caster_added', { tournamentId: t.id, tournamentName: t.name, detail: t.casterNames[fid] + ' (' + fid + '), assigned on the casters page' });
+      return json(res, 200, { ok: true });
+    }
+
+    if (sub === 'caster_unassign') {
+      if (!mayAssignCasters(req)) return json(res, 403, { error: 'Only site admins and tournament directors can take a caster off' });
+      const fid = String(b.fafId || '').trim();
+      if (!Array.isArray(t.casterFafIds) || t.casterFafIds.indexOf(fid) < 0) return bad(res, 'Not a caster on this tournament');
+      t.casterFafIds = t.casterFafIds.filter(x => x !== fid);
+      const name = (t.casterNames && t.casterNames[fid]) || fid;
+      if (t.casterNames) delete t.casterNames[fid];
+      saveDB();
+      tlog(t, req, null, 'removed caster ' + name);
+      audit(req, 'caster_removed', { tournamentId: t.id, tournamentName: t.name, detail: name + ' (' + fid + '), removed on the casters page' });
       return json(res, 200, { ok: true });
     }
 
