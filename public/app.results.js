@@ -2769,6 +2769,7 @@ function route() {
   else if (location.pathname === '/siteadmin') renderSiteAdmin();
   else if (location.pathname === '/editor') renderEditor();
   else if (location.pathname === '/importer') renderImporter();
+  else if (location.pathname === '/casters') renderCasters();
   else if (location.pathname === '/hall') renderHall();
   else if (location.pathname === '/faq') renderFaq();
   else if (tourneyId()) renderTournament();
