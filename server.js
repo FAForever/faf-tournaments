@@ -137,6 +137,8 @@ function loadDB() {
   if (!db.editorAllowed || typeof db.editorAllowed !== 'object') db.editorAllowed = {};
   if (!Array.isArray(db.importerRequests)) db.importerRequests = [];
   if (!db.importerAllowed || typeof db.importerAllowed !== 'object') db.importerAllowed = {};   // fafId -> {name, at, by}: may use the Challonge importer, nothing else
+  if (!Array.isArray(db.casterRequests)) db.casterRequests = [];
+  if (!db.casterAllowed || typeof db.casterAllowed !== 'object') db.casterAllowed = {};   // fafId -> {name, at, by}: the caster role (decision 107): the /casters page, signing up to cast
   if (!db.siteAdmins || typeof db.siteAdmins !== 'object') db.siteAdmins = {};  // fafId -> {name, at, by}: FAF accounts linked as site admins
   if (!db.directors || typeof db.directors !== 'object') db.directors = {};   // fafId -> {name, at, by}: global TDs over all official tournaments
   if (!db.tourneyBans || typeof db.tourneyBans !== 'object') db.tourneyBans = {};  // fafId -> {name, reason, expires, at, by}
@@ -376,6 +378,21 @@ function editorSession(req) {
 function isImporter(req) {
   const sess = currentSession(req);
   return !!(sess && db.importerAllowed[sess.fafId]);
+}
+// The caster role (decision 107): a FAF account a site admin or director confirmed as a caster. It
+// opens the /casters overview and lets them sign up to cast a tournament themselves. Not the same as
+// being one tournament's caster (t.casterFafIds, isCaster), which is what signing up makes them.
+function hasCasterRole(req) {
+  const sess = currentSession(req);
+  return !!(sess && sess.fafId && db.casterAllowed[sess.fafId]);
+}
+// Who may use /casters: the role, site admins (powers on) and the global tournament directors.
+function mayUseCasters(req) { return hasCasterRole(req) || isSiteAdmin(req) || isDirector(req); }
+// The drafts /casters shows, the same for everyone who may use it: what a tournament director sees
+// (not someone's proposal still being written, which a site admin would see elsewhere).
+function casterDraftCtx(req) {
+  const sess = currentSession(req);
+  return { fid: (sess && sess.fafId) || null, siteAdmin: false, director: true };
 }
 // Who may add the actual winners of an imported tournament for the Hall of Fame (decision 60):
 // site admins and the global tournament directors.
@@ -2565,12 +2582,12 @@ function canOrganize(t, req, body) {
   if (isOrganizer(t, req)) return true;              // logged-in claimed organizer
   return false;
 }
-// ---------- site-admin access requests (hosting / editor / importer) ----------
-// The three queues share a shape ({ id, fafId, fafName, status }) and one console tab, so
+// ---------- site-admin access requests (hosting / editor / importer / caster) ----------
+// The four queues share a shape ({ id, fafId, fafName, status }) and one console tab, so
 // alerts treat them as a single stream. Returns only requests still awaiting a decision.
 function pendingAccessRequests() {
   const out = [];
-  const groups = [['hosting', db.hostRequests], ['editor', db.editorRequests], ['importer', db.importerRequests]];
+  const groups = [['hosting', db.hostRequests], ['editor', db.editorRequests], ['importer', db.importerRequests], ['caster', db.casterRequests]];
   for (const g of groups) {
     for (const r of (g[1] || [])) {
       if (r && r.status === 'pending') out.push({ id: r.id, kind: g[0], name: r.fafName || '' });
@@ -4121,7 +4138,7 @@ async function handleAuth(req, res, url) {
       // siteAdmin is the EFFECTIVE flag (false while stood down) so every existing client check
       // stays correct without being touched. siteAdminAccount + adminStandDown exist only so the
       // toggle itself can be drawn while the powers are off.
-      user: sess ? { fafId: sess.fafId, fafName: sess.fafName, discord: prof.discord || '', editor: db.editorAllowed[sess.fafId] ? 1 : 0, importer: db.importerAllowed[sess.fafId] ? 1 : 0, director: (db.directors && db.directors[sess.fafId]) ? 1 : 0, siteAdmin: isSiteAdmin(req) ? 1 : 0, siteAdminAccount: isSiteAdminAccount(req) ? 1 : 0, adminStandDown: siteAdminStoodDown(req) ? 1 : 0, allowed: (db.hostAllowed[sess.fafId] || (db.directors && db.directors[sess.fafId]) || (db.siteAdmins && db.siteAdmins[sess.fafId])) ? 1 : 0,
+      user: sess ? { fafId: sess.fafId, fafName: sess.fafName, discord: prof.discord || '', editor: db.editorAllowed[sess.fafId] ? 1 : 0, importer: db.importerAllowed[sess.fafId] ? 1 : 0, caster: db.casterAllowed[sess.fafId] ? 1 : 0, director: (db.directors && db.directors[sess.fafId]) ? 1 : 0, siteAdmin: isSiteAdmin(req) ? 1 : 0, siteAdminAccount: isSiteAdminAccount(req) ? 1 : 0, adminStandDown: siteAdminStoodDown(req) ? 1 : 0, allowed: (db.hostAllowed[sess.fafId] || (db.directors && db.directors[sess.fafId]) || (db.siteAdmins && db.siteAdmins[sess.fafId])) ? 1 : 0,
         // the server cannot save (see writeDB): the people who can get it fixed must see it
         saveFailing: (saveFailure && (isSiteAdmin(req) || (db.directors && db.directors[sess.fafId]))) ? { code: saveFailure.code, at: saveFailure.at } : undefined } : null
     });
@@ -4571,6 +4588,48 @@ async function handleAPI(req, res, url) {
     return json(res, 200, { ok: true });
   }
 
+  // ---- the caster role (decision 107; like importer access, needs FAF login) ----
+  // `allowed` is whether this account may use /casters at all (the role, or a site admin or
+  // director), `role` whether it has the caster role itself.
+  if (parts.length === 2 && parts[1] === 'caster_status' && method === 'GET') {
+    const sess = currentSession(req);
+    if (!FAF_OAUTH_ON) return json(res, 200, { oauth: 0, allowed: 0, role: 0, pending: 0, loggedIn: sess ? 1 : 0 });
+    if (!sess) return json(res, 200, { oauth: 1, allowed: 0, role: 0, pending: 0, loggedIn: 0 });
+    const pending = (db.casterRequests || []).some(r => r.fafId === sess.fafId && r.status === 'pending');
+    return json(res, 200, {
+      oauth: 1,
+      allowed: mayUseCasters(req) ? 1 : 0,
+      role: db.casterAllowed[sess.fafId] ? 1 : 0,
+      pending: pending ? 1 : 0,
+      loggedIn: 1,
+      name: sess.fafName || ''
+    });
+  }
+
+  if (parts.length === 2 && parts[1] === 'caster_request' && method === 'POST') {
+    const b = await readBody(req);
+    const sess = currentSession(req);
+    if (!FAF_OAUTH_ON) return bad(res, 'FAF login is not configured on this server yet');
+    if (!sess || !sess.fafId) return json(res, 401, { error: 'Log in with FAF first' });
+    if (db.casterAllowed[sess.fafId]) return bad(res, 'You are a caster already');
+    if (mayUseCasters(req)) return bad(res, 'Site admins and tournament directors can use the casters page already');
+    const existing = (db.casterRequests || []).find(r => r.fafId === sess.fafId && r.status === 'pending');
+    if (existing) return bad(res, 'You already have a request waiting');
+    db.casterRequests.push({
+      id: uid(8),
+      fafId: sess.fafId,
+      fafName: sess.fafName || ('FAF ' + sess.fafId),
+      message: cleanName(b.message, 300) || '',
+      at: Date.now(),
+      status: 'pending',
+      decidedAt: null,
+      decidedBy: null
+    });
+    saveDB();
+    audit(req, 'caster_access_requested', { detail: sess.fafName || sess.fafId });
+    return json(res, 200, { ok: true });
+  }
+
   // FAF player lookup for the site-admin/director tools (ban list, director list) and for
   // organizers resolving a name to add a co-organizer. Uses the caller's own FAF token.
   if (parts.length === 2 && parts[1] === 'admin_lookup' && method === 'POST') {
@@ -4632,6 +4691,8 @@ async function handleAPI(req, res, url) {
                            'decide', 'revoke', 'grant',
                            'editor_decide', 'editor_revoke', 'editor_grant',
                            'importer_decide', 'importer_revoke', 'importer_grant',
+                           // the caster role (decision 107)
+                           'caster_decide', 'caster_revoke', 'caster_grant',
                            // the sites user text may link to (decision 51)
                            'link_add', 'link_remove',
                            // how long a proposal waits for the TD team (decision 59)
@@ -4652,6 +4713,9 @@ async function handleAPI(req, res, url) {
       const importerAllowed = Object.keys(db.importerAllowed).map(fid => ({
         fafId: fid, name: db.importerAllowed[fid].name || '', at: db.importerAllowed[fid].at || 0, by: db.importerAllowed[fid].by || ''
       })).sort((x, y) => y.at - x.at);
+      const casterAllowed = Object.keys(db.casterAllowed).map(fid => ({
+        fafId: fid, name: db.casterAllowed[fid].name || '', at: db.casterAllowed[fid].at || 0, by: db.casterAllowed[fid].by || ''
+      })).sort((x, y) => y.at - x.at);
 
       if (director) {
         return json(res, 200, {
@@ -4670,6 +4734,8 @@ async function handleAPI(req, res, url) {
           editorAllowed,
           importerRequests: (db.importerRequests || []).slice().reverse(),
           importerAllowed,
+          casterRequests: (db.casterRequests || []).slice().reverse(),
+          casterAllowed,
           publishing: publishingQueue(req),
           proposals: PROPOSALS_ON ? proposalQueue(req) : null,
           linkSites: linkSites(), linkSitesDefault: LINKS.DEFAULT_SITES,
@@ -4687,6 +4753,8 @@ async function handleAPI(req, res, url) {
         editorAllowed,
         importerRequests: (db.importerRequests || []).slice().reverse(),
         importerAllowed,
+        casterRequests: (db.casterRequests || []).slice().reverse(),
+        casterAllowed,
         archived: Object.values(db.tournaments).filter(t => t.archived).map(t => ({
           id: t.id, name: t.name, status: t.status, at: t.archivedAt || 0, players: (t.players || []).length
         })).sort((x, y) => y.at - x.at),
@@ -4974,6 +5042,48 @@ async function handleAPI(req, res, url) {
         actor: { kind: 'siteadmin', fafId: null, name: 'Site admin' },
         detail: (db.importerAllowed[fid].name) + ' (' + fid + ') \u2014 added directly'
       });
+      return json(res, 200, { ok: true });
+    }
+
+    // ---- the caster role (decision 107): site admins and directors, logged as who did it ----
+
+    if (act === 'caster_decide') {
+      const r = (db.casterRequests || []).find(x => x.id === b.id);
+      if (!r) return bad(res, 'Request not found');
+      if (r.status !== 'pending') return bad(res, 'That request was already decided');
+      const by = actorOf(req, b.password);
+      r.status = b.approve ? 'approved' : 'denied';
+      r.decidedAt = Date.now();
+      r.decidedBy = by.name;
+      if (b.approve) db.casterAllowed[r.fafId] = { name: r.fafName, at: Date.now(), by: by.name };
+      saveDB();
+      audit(req, b.approve ? 'caster_access_granted' : 'caster_access_denied', { actor: by, detail: r.fafName + ' (' + r.fafId + ')' });
+      return json(res, 200, { ok: true });
+    }
+
+    if (act === 'caster_revoke') {
+      const fid = String(b.fafId || '').trim();
+      if (!db.casterAllowed[fid]) return bad(res, 'Not a caster');
+      const name = db.casterAllowed[fid].name || fid;
+      delete db.casterAllowed[fid];
+      saveDB();
+      // the tournaments they already cast keep them: their organizers decide about those
+      audit(req, 'caster_access_revoked', { actor: actorOf(req, b.password), detail: name + ' (' + fid + ')' });
+      return json(res, 200, { ok: true });
+    }
+
+    if (act === 'caster_grant') {
+      const fid = String(b.fafId || '').trim();
+      if (!fid) return bad(res, 'FAF id required');
+      if (db.casterAllowed[fid]) return bad(res, 'Already a caster');
+      const by = actorOf(req, b.password);
+      db.casterAllowed[fid] = { name: cleanName(b.name, 60) || ('FAF ' + fid), at: Date.now(), by: by.name };
+      // a request waiting from the same account is answered by this
+      for (const r of (db.casterRequests || [])) {
+        if (r.fafId === fid && r.status === 'pending') { r.status = 'approved'; r.decidedAt = Date.now(); r.decidedBy = by.name; }
+      }
+      saveDB();
+      audit(req, 'caster_access_granted', { actor: by, detail: db.casterAllowed[fid].name + ' (' + fid + '), added directly' });
       return json(res, 200, { ok: true });
     }
 
@@ -5310,6 +5420,47 @@ async function handleAPI(req, res, url) {
         prop: (PROPOSALS_ON && t.proposal && t.published === false) ? proposalListState(t, dctx) : undefined
       }));
     return json(res, 200, list);
+  }
+
+  // ---- the /casters page (decision 107): every tournament and who casts it ----
+  // For the caster role, site admins and directors. Drafts as a tournament director sees them (not
+  // someone else's proposal still being written); imported tournaments are history with nothing
+  // to cast. `canJoin`: the viewer may sign up to cast it (not over, not playing in it, not yet a
+  // caster), the rule caster_join enforces.
+  if (parts.length === 2 && parts[1] === 'casters' && method === 'GET') {
+    const sess = currentSession(req);
+    if (!sess || !sess.fafId) return json(res, 401, { error: 'Log in with FAF first' });
+    if (!mayUseCasters(req)) return json(res, 403, { error: 'Only casters, site admins and tournament directors can open this page' });
+    sweepScheduledPublishes();
+    sweepProposals();
+    const fid = sess.fafId;
+    const ctx = casterDraftCtx(req);
+    const list = Object.values(db.tournaments)
+      .filter(t => !t.archived && !t.imported && (t.published !== false || canSeeDraft(t, ctx)))
+      .map(t => {
+        const cnames = t.casterNames || {};
+        const casters = (t.casterFafIds || []).map(cf => ({ fafId: cf, name: cnames[cf] || ('FAF ' + cf) }));
+        const mine = casters.some(c => c.fafId === fid);
+        const plays = (t.players || []).some(p => p.fafId === fid);
+        const over = t.status === 'finished' || !!t.abandoned;
+        return {
+          id: t.id, name: t.name, status: t.status, category: t.category || null,
+          published: t.published !== false ? 1 : 0, abandoned: t.abandoned ? 1 : 0,
+          competition: t.competition, bracketType: t.bracketType, teamSize: t.teamSize,
+          players: (t.players || []).length, teams: (t.teams || []).length, createdAt: t.createdAt || 0,
+          eventDate: t.eventDate || null,
+          eventDays: (t.eventDays && t.eventDays.length) ? t.eventDays.slice() : null,
+          dayTimesMode: t.dayTimesMode || null,
+          dayTimes: (t.dayTimes && Object.keys(t.dayTimes).length) ? Object.assign({}, t.dayTimes) : null,
+          signupOpensAt: t.signupOpensAt || null, signupClosesAt: t.signupClosesAt || null,
+          seriesName: (t.seriesId && db.series[t.seriesId]) ? db.series[t.seriesId].name : null,
+          casters,
+          mine: mine ? 1 : 0,
+          plays: plays ? 1 : 0,
+          canJoin: (!over && !plays && !mine) ? 1 : 0
+        };
+      });
+    return json(res, 200, { me: { fafId: fid, name: sess.fafName || '' }, role: hasCasterRole(req) ? 1 : 0, list });
   }
 
   if (parts.length === 2 && parts[1] === 'halloffame' && method === 'GET') {
@@ -7921,6 +8072,43 @@ async function handleAPI(req, res, url) {
         actor: actorOf(req, b.admin),
         detail: name + ' (' + fid + ')'
       });
+      return json(res, 200, { ok: true });
+    }
+
+    // ---- casters signing themselves up (decision 107), from the /casters page ----
+    // The caster role, site admins and directors may put themselves on a tournament as its caster,
+    // with the same read-everything access an organizer's caster gets. Not on one they play in (a
+    // caster reads hidden maps, every veto and every chat), nor once it is over. Leaving is always
+    // possible, also for someone who lost the role. Organizers add and remove casters as before.
+    if (sub === 'caster_join') {
+      const sess = currentSession(req);
+      if (!sess || !sess.fafId) return json(res, 401, { error: 'Log in with FAF first' });
+      if (!mayUseCasters(req)) return json(res, 403, { error: 'Only casters can sign up to cast a tournament' });
+      if (t.archived || t.imported) return bad(res, 'There is nothing to cast in this tournament');
+      if (t.published === false && !canSeeDraft(t, casterDraftCtx(req))) return json(res, 404, { error: 'Tournament not found' });
+      if (t.status === 'finished' || t.abandoned) return bad(res, 'This tournament is over');
+      if ((t.players || []).some(p => p.fafId === sess.fafId)) return bad(res, 'You play in this tournament, so you cannot cast it');
+      if (!Array.isArray(t.casterFafIds)) t.casterFafIds = [];
+      if (t.casterFafIds.indexOf(sess.fafId) >= 0) return bad(res, 'You cast this tournament already');
+      t.casterFafIds.push(sess.fafId);
+      t.casterNames = t.casterNames || {};
+      t.casterNames[sess.fafId] = cleanName(sess.fafName, 60) || ('FAF ' + sess.fafId);
+      saveDB();
+      tlog(t, req, null, 'signed up to cast this tournament');
+      audit(req, 'caster_added', { tournamentId: t.id, tournamentName: t.name, detail: t.casterNames[sess.fafId] + ' (' + sess.fafId + '), signed up on the casters page' });
+      return json(res, 200, { ok: true });
+    }
+
+    if (sub === 'caster_leave') {
+      const sess = currentSession(req);
+      if (!sess || !sess.fafId) return json(res, 401, { error: 'Log in with FAF first' });
+      if (!Array.isArray(t.casterFafIds) || t.casterFafIds.indexOf(sess.fafId) < 0) return bad(res, 'You do not cast this tournament');
+      t.casterFafIds = t.casterFafIds.filter(x => x !== sess.fafId);
+      const name = (t.casterNames && t.casterNames[sess.fafId]) || sess.fafName || sess.fafId;
+      if (t.casterNames) delete t.casterNames[sess.fafId];
+      saveDB();
+      tlog(t, req, null, 'stopped casting this tournament');
+      audit(req, 'caster_removed', { tournamentId: t.id, tournamentName: t.name, detail: name + ' (' + sess.fafId + '), left on the casters page' });
       return json(res, 200, { ok: true });
     }
 
@@ -10778,7 +10966,7 @@ const GZ_CACHE = new Map();
 
 function serveStatic(req, res, url) {
   let p = url.pathname;
-  if (p === '/' || p === '/host' || p === '/siteadmin' || p === '/editor' || p === '/importer' || p === '/hall' || p === '/faq' || p === '/series' || p.startsWith('/series/') || p.startsWith('/t/')) p = '/index.html';
+  if (p === '/' || p === '/host' || p === '/siteadmin' || p === '/editor' || p === '/importer' || p === '/casters' || p === '/hall' || p === '/faq' || p === '/series' || p.startsWith('/series/') || p.startsWith('/t/')) p = '/index.html';
   const file = path.normalize(path.join(PUBLIC_DIR, p));
   if (!file.startsWith(PUBLIC_DIR)) { res.writeHead(403); return res.end(); }
   fs.readFile(file, (err, data) => {

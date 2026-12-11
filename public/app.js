@@ -1958,6 +1958,8 @@ function drawTopbar(modeText) {
       else if (u.director) btns.push('<button class="btn ghost small" id="saLink" title="Open the tournament-director console">DIRECTOR</button>');
       // Directors can edit articles too, but via the console; only show EDITOR to actual editors.
       if (!siteAdmin() && u.editor) btns.push('<button class="btn ghost small" id="edLink" title="Open the articles editor">EDITOR</button>');
+      // the casters page (decision 107): the caster role, site admins and directors
+      if (typeof mayOpenCasters === 'function' && mayOpenCasters()) btns.push('<button class="btn ghost small cst-navbtn" id="cstLink" title="Every tournament and who casts it">CASTERS</button>');
       if (!btns.length && mode) btns.push('<span>' + esc(mode) + '</span>');
       return btns.join('');
     })() +
@@ -1979,6 +1981,8 @@ function drawTopbar(modeText) {
   if (saLink) saLink.onclick = () => { history.pushState(null, '', '/siteadmin'); route(); };
   const edLink = document.getElementById('edLink');
   if (edLink) edLink.onclick = () => { history.pushState(null, '', '/editor'); route(); };
+  const cstLink = document.getElementById('cstLink');
+  if (cstLink) cstLink.onclick = () => { history.pushState(null, '', '/casters'); route(); };
   const goTo = p => { history.pushState(null, '', p); route(); };
   document.getElementById('navStart').onclick = () => goTo('/');
   document.getElementById('navHall').onclick = () => goTo('/hall');
@@ -2187,7 +2191,7 @@ async function renderSiteAdmin() {
     <div class="tabs" style="margin-bottom:14px">
       ${apOn ? `<button class="tab ${saTab === 'approvals' ? 'active' : ''}" data-satab="approvals">Approvals${(saData && saData.publishing && saData.publishing.pending.length) ? ' (' + saData.publishing.pending.length + ')' : ''}</button>` : ''}
       ${prOn ? `<button class="tab ${saTab === 'proposals' ? 'active' : ''}" data-satab="proposals">Proposals${(saData && saData.proposals && saData.proposals.pending.length) ? ' (' + saData.proposals.pending.length + ')' : ''}</button>` : ''}
-      ${`<button class="tab ${saTab === 'requests' ? 'active' : ''}" data-satab="requests">Requests${(saData && ((saData.requests || []).filter(r => r.status === 'pending').length + (saData.editorRequests || []).filter(r => r.status === 'pending').length + (saData.importerRequests || []).filter(r => r.status === 'pending').length)) ? ' (' + ((saData.requests || []).filter(r => r.status === 'pending').length + (saData.editorRequests || []).filter(r => r.status === 'pending').length + (saData.importerRequests || []).filter(r => r.status === 'pending').length) + ')' : ''}</button>`}
+      ${`<button class="tab ${saTab === 'requests' ? 'active' : ''}" data-satab="requests">Requests${(saData && ((saData.requests || []).filter(r => r.status === 'pending').length + (saData.editorRequests || []).filter(r => r.status === 'pending').length + (saData.importerRequests || []).filter(r => r.status === 'pending').length + (saData.casterRequests || []).filter(r => r.status === 'pending').length)) ? ' (' + ((saData.requests || []).filter(r => r.status === 'pending').length + (saData.editorRequests || []).filter(r => r.status === 'pending').length + (saData.importerRequests || []).filter(r => r.status === 'pending').length + (saData.casterRequests || []).filter(r => r.status === 'pending').length) + ')' : ''}</button>`}
       ${director ? '' : `<button class="tab ${saTab === 'siteadmins' ? 'active' : ''}" data-satab="siteadmins">Site Admins${(saData && (saData.siteAdmins || []).length) ? ' (' + saData.siteAdmins.length + ')' : ''}</button>`}
       <button class="tab ${saTab === 'directors' ? 'active' : ''}" data-satab="directors">Directors${(saData && (saData.directors || []).length) ? ' (' + saData.directors.length + ')' : ''}</button>
       <button class="tab ${saTab === 'bans' ? 'active' : ''}" data-satab="bans">Tournament bans${(saData && (saData.bans || []).length) ? ' (' + saData.bans.length + ')' : ''}</button>
@@ -2525,7 +2529,72 @@ function drawSaRequests(el) {
       '</tbody></table></div>';
   }
 
+  // ---- the caster role (decision 107): the /casters page and signing up to cast ----
+  const caReqs = saData.casterRequests || [];
+  const caPending = caReqs.filter(r => r.status === 'pending');
+  const caDecided = caReqs.filter(r => r.status !== 'pending');
+  const caAllowed = saData.casterAllowed || [];
+
+  html += `<div class="panel section" style="border-left:3px solid #8a63bf">
+    <h2>Casters</h2>
+    <p class="muted small" style="margin:6px 0 10px">Casters see every tournament and who casts it on the casters page, and can sign up to cast one themselves (not one they play in). That makes them the tournament's caster: they can read everything on it, including all chats, hidden maps and vetoes. Share this link; people log in with FAF there and ask for the role, which lands here for you to confirm:</p>
+    <div class="copybox"><input type="text" readonly value="${location.origin}/casters"><button class="btn small" data-copy="${location.origin}/casters">Copy casters link</button></div>
+  </div>`;
+
+  html += `<div class="panel section"><h2>Pending caster requests ${caPending.length ? '(' + caPending.length + ')' : ''}</h2>`;
+  if (!caPending.length) html += '<div class="empty">Nothing waiting.</div>';
+  else html += caPending.map(r => `<div class="sa-req">
+      <div class="sa-req-main">
+        <div class="sa-req-name">${esc(r.fafName)} <span class="muted small">FAF id ${esc(r.fafId)}</span> <span class="muted small">wants the caster role</span></div>
+        ${r.message ? `<div class="sa-req-msg">${esc(r.message)}</div>` : ''}
+        <div class="muted small">${esc(fmtWhen(r.at))}</div>
+      </div>
+      <div class="sa-req-act">
+        <button class="btn primary small" data-sacadec="${r.id}" data-ok="1">Approve</button>
+        <button class="btn ghost small" data-sacadec="${r.id}" data-ok="0">Deny</button>
+      </div>
+    </div>`).join('');
+  html += '</div>';
+
+  html += `<div class="panel section">
+    <h2 style="margin:0 0 8px">Casters (${caAllowed.length})</h2>
+    <p class="muted small" style="margin:0 0 8px">Add by FAF name or id. Removing the role keeps them on the tournaments they already cast; their organizers decide about those.</p>
+    <div id="saCaAdd" style="margin-bottom:10px"></div>`;
+  if (!caAllowed.length) html += '<div class="empty" style="margin-top:10px">Nobody yet.</div>';
+  else html += '<div class="pick-rows" style="margin-top:10px">' + caAllowed.map(a => `<div class="pick-row on" style="cursor:default">
+      <span class="pr-name">${esc(a.name)} <span class="muted small">FAF id ${esc(a.fafId)}</span></span>
+      <span class="muted small">${esc(fmtWhen(a.at))}${a.by ? ' by ' + esc(a.by) : ''}</span>
+      <button class="btn danger small" data-sacarev="${esc(a.fafId)}">Remove</button>
+    </div>`).join('') + '</div>';
+  html += '</div>';
+
+  if (caDecided.length) {
+    html += '<div class="panel section"><h2>Past caster decisions</h2><table><thead><tr><th>Who</th><th>Outcome</th><th>By</th><th>When</th></tr></thead><tbody>' +
+      caDecided.map(r => `<tr><td>${esc(r.fafName)}</td><td class="${r.status === 'approved' ? 'ok-msg' : 'muted'}">${esc(r.status)}</td><td class="muted small">${esc(r.decidedBy || '')}</td><td class="muted small">${esc(fmtWhen(r.decidedAt || r.at))}</td></tr>`).join('') +
+      '</tbody></table></div>';
+  }
+
   el.innerHTML = html;
+  el.querySelectorAll('[data-sacadec]').forEach(b => b.onclick = async () => {
+    try {
+      await saPost('caster_decide', { id: b.dataset.sacadec, approve: b.dataset.ok === '1' ? 1 : 0 });
+      toast(b.dataset.ok === '1' ? 'Approved' : 'Denied');
+      renderSiteAdmin();
+    } catch (e) { toast(e.message, true); }
+  });
+  el.querySelectorAll('[data-sacarev]').forEach(b => b.onclick = async () => {
+    if (!confirm('Remove the caster role from this account?')) return;
+    try { await saPost('caster_revoke', { fafId: b.dataset.sacarev }); toast('Removed'); renderSiteAdmin(); }
+    catch (e) { toast(e.message, true); }
+  });
+  const caAdd = document.getElementById('saCaAdd');
+  if (caAdd) adminLookupBox(caAdd, (found, result) => {
+    result.innerHTML = `Found <strong>${esc(found.name)}</strong> (id ${esc(found.fafId)}) <button class="btn primary small" id="caGrantGo">Make caster</button>`;
+    result.querySelector('#caGrantGo').onclick = async () => {
+      try { await saPost('caster_grant', { fafId: found.fafId, name: found.name }); toast('Caster added'); renderSiteAdmin(); }
+      catch (e) { toast(e.message, true); }
+    };
+  });
   el.querySelectorAll('[data-sadec]').forEach(b => b.onclick = async () => {
     try {
       await saPost('decide', { id: b.dataset.sadec, approve: b.dataset.ok === '1' ? 1 : 0 });
@@ -2658,7 +2727,11 @@ const SA_ACTION_LABEL = {
   importer_access_revoked: 'Revoked importer access',
   article_saved: 'Saved an article',
   article_archived: 'Archived an article',
-  article_restored: 'Restored an article'
+  article_restored: 'Restored an article',
+  caster_access_requested: 'Asked for the caster role',
+  caster_access_granted: 'Gave the caster role',
+  caster_access_denied: 'Denied the caster role',
+  caster_access_revoked: 'Removed the caster role'
 };
 // An action without a label above (a new one) still reads as words, not as series_updated.
 function saActionLabel(a) {
