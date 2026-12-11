@@ -1,4 +1,4 @@
-// The casters page, /casters (decision 107): every tournament and who casts it, for the caster role,
+// The casters page, /casters (decision 107; assigning casters, decision 108): every tournament and who casts it, for the caster role,
 // site admins and tournament directors. A caster signs up to cast a tournament here, or leaves one;
 // organizers still add and remove casters on the tournament itself. Look A of the three shown to
 // Nuggets: one card per tournament with a date tile, in sections that fold, the casters as chips,
@@ -7,7 +7,8 @@
 // all categorized, and minimizable and clearly show who is caster where and where casters are
 // missing."
 
-let _cst = { list: [], me: null, filter: 'all', q: '', shown: 20 };
+// manage: the viewer is a site admin or director, who assign casters (decision 108); roster: the casters
+let _cst = { list: [], me: null, filter: 'all', q: '', shown: 20, manage: false, roster: [] };
 
 // Which sections are open, remembered per browser. Completed starts closed.
 const CST_SECTION_DEFAULTS = { ongoing: true, upcoming: true, drafts: true, completed: false };
@@ -86,6 +87,8 @@ async function cstLoad() {
   if (location.pathname !== '/casters') return;
   _cst.list = (data && data.list) || [];
   _cst.me = (data && data.me) || null;
+  _cst.manage = !!(data && data.manage);
+  _cst.roster = (data && data.roster) || [];
   cstDraw();
 }
 
@@ -152,9 +155,14 @@ function cstCard(t) {
   const casters = t.casters || [];
   const myId = _cst.me && _cst.me.fafId;
   const cls = over ? 'done' : (cstOngoing(t) ? 'live' : (casters.length ? 'ok' : 'miss'));
-  const chips = casters.length
-    ? '<span class="cst-chips">' + casters.map(c => '<span class="cst-chip' + (c.fafId === myId ? ' you' : '') + '" title="FAF id ' + esc(c.fafId) + '">' + esc(c.name) + (c.fafId === myId ? ' <i>(you)</i>' : '') + '</span>').join('') + '</span>'
-    : (over ? '<span class="cst-none">Not cast</span>' : '<span class="cst-missing">No casters yet</span>');
+  // site admins and directors (decision 108): a cross on each caster to take them off, and Assign
+  const manage = _cst.manage && !over;
+  const chips = (casters.length
+    ? '<span class="cst-chips">' + casters.map(c => '<span class="cst-chip' + (c.fafId === myId ? ' you' : '') + '" title="FAF id ' + esc(c.fafId) + '">' + esc(c.name) + (c.fafId === myId ? ' <i>(you)</i>' : '')
+      + (manage ? '<button type="button" class="cst-x" data-cstunassign="' + esc(t.id) + '" data-fid="' + esc(c.fafId) + '" title="Take ' + esc(c.name) + ' off as caster" aria-label="Take ' + esc(c.name) + ' off as caster">&times;</button>' : '')
+      + '</span>').join('') + '</span>'
+    : (over ? '<span class="cst-none">Not cast</span>' : '<span class="cst-missing">No casters yet</span>'))
+    + (manage ? '<button type="button" class="btn ghost small cst-assign" data-cstassign="' + esc(t.id) + '">+ Assign</button>' : '');
   const metaParts = [esc(cstKind(t)), cstSize(t)];
   if (day.of) metaParts.push(day.n > 1 && !over ? 'day ' + day.n + ' of ' + day.of : day.of + ' days');
   if (t.seriesName) metaParts.push('<span class="tseries">' + esc(t.seriesName) + '</span>');
@@ -270,6 +278,42 @@ function cstDraw() {
     try { await api('/api/t/' + b.dataset.cstjoin + '/caster_join', {}); toast('You cast this tournament now'); }
     catch (e) { toast(e.message, true); }
     cstLoad();
+  });
+  // ---- site admins and directors assign casters (decision 108) ----
+  body.querySelectorAll('[data-cstassign]').forEach(b => b.onclick = () => {
+    const t = _cst.list.find(x => x.id === b.dataset.cstassign);
+    if (!t) return;
+    const free = _cst.roster.filter(c => (t.assignable || []).indexOf(c.fafId) >= 0);
+    modal(`<h3>Assign a caster</h3><p>Who casts <strong>${esc(t.name)}</strong>? They get its caster access straight away.</p>
+      ${free.length
+        ? '<select id="cstPick">' + free.map(c => '<option value="' + esc(c.fafId) + '">' + esc(c.name) + '</option>').join('') + '</select>'
+        : '<p class="muted small" id="cstNone">Every caster casts this tournament already or plays in it. Casters are added in Site admin -> Requests -> Casters.</p>'}
+      <div class="actions"><button class="btn ghost" id="cstAsNo">Cancel</button>${free.length ? '<button class="btn amber" id="cstAsGo">Assign</button>' : ''}</div>`, root => {
+      root.querySelector('#cstAsNo').onclick = closeModal;
+      const go = root.querySelector('#cstAsGo');
+      if (go) go.onclick = async () => {
+        const sel = root.querySelector('#cstPick');
+        const c = free.find(x => x.fafId === sel.value);
+        go.disabled = true;
+        try { await api('/api/t/' + t.id + '/caster_assign', { fafId: sel.value }); closeModal(); toast((c ? c.name : 'They') + ' casts ' + t.name + ' now'); }
+        catch (e) { toast(e.message, true); go.disabled = false; return; }
+        cstLoad();
+      };
+    });
+  });
+  body.querySelectorAll('[data-cstunassign]').forEach(b => b.onclick = () => {
+    const t = _cst.list.find(x => x.id === b.dataset.cstunassign);
+    const c = t && (t.casters || []).find(x => x.fafId === b.dataset.fid);
+    if (!t || !c) return;
+    modal(`<h3>Take a caster off</h3><p>Take <strong>${esc(c.name)}</strong> off as caster of <strong>${esc(t.name)}</strong>? They lose their caster access to it.</p>
+      <div class="actions"><button class="btn ghost" id="cstUnNo">Keep them</button><button class="btn danger" id="cstUnGo">Take off</button></div>`, root => {
+      root.querySelector('#cstUnNo').onclick = closeModal;
+      root.querySelector('#cstUnGo').onclick = async () => {
+        try { await api('/api/t/' + t.id + '/caster_unassign', { fafId: c.fafId }); closeModal(); toast(c.name + ' no longer casts it'); }
+        catch (e) { toast(e.message, true); }
+        cstLoad();
+      };
+    });
   });
   body.querySelectorAll('[data-cstleave]').forEach(b => b.onclick = () => {
     const t = _cst.list.find(x => x.id === b.dataset.cstleave);

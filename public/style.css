@@ -2526,3 +2526,7 @@ html.panning, html.panning * { cursor: grabbing !important; -webkit-user-select:
   .cst-side .btn { margin-left: auto; }
   .cd-d { font-size: 22px; }
 }
+/* site admins and directors assign casters on /casters (decision 108) */
+.cst-x { background: none; border: none; color: inherit; opacity: .6; cursor: pointer; font-size: 14px; line-height: 1; padding: 0 0 0 2px; margin-right: -4px; }
+.cst-x:hover { opacity: 1; color: var(--red); }
+.btn.cst-assign { padding: 2px 9px; font-size: 10px; }
