@@ -547,7 +547,7 @@ async function renderHost() {
               <input type="checkbox" id="pSwFast"> Fast pairing - a team's next round starts as soon as another team has finished the same round
             </label>
             <div style="margin-top:8px"><div class="muted small">Order within the same record</div>
-              <select id="pTiebreak"><option value="gd" selected>Game difference</option><option value="beaten">Sum of the scores of the opponents beaten, then random</option></select>
+              <select id="pTiebreak"><option value="gd" selected>Game difference</option><option value="beaten">The opponents beaten (their wins minus losses), then random</option></select>
               <div class="muted small" style="margin-top:4px">Decides the standings between equal records, and with a playoff stage who goes through, the playoff seeds and who picks first.</div></div>
 
             <label style="display:flex;align-items:center;gap:9px;cursor:pointer;text-transform:none;font-family:var(--body);font-size:13px;color:var(--text);margin-top:12px">
@@ -830,7 +830,7 @@ async function renderHost() {
         else if (tbSel.disabled) { tbSel.disabled = false; if (tbSel.dataset.was) tbSel.value = tbSel.dataset.was; }
       }
       what.textContent = mode === 'bottom'
-        ? 'Everyone who went through the Swiss without a loss chooses their playoff opponent from the ' + bottomRec + 's, in seed order. The rest are paired by seed, the best remaining against the lowest. Seeds follow the standings, then the sum of the scores of the opponents each player beat. Needs a playoff of 4, 8, 16 or 32.'
+        ? 'Everyone who went through the Swiss without a loss chooses their playoff opponent from the ' + bottomRec + 's, in seed order. The rest are paired by seed, the best remaining against the lowest. Seeds follow the standings, then the opponents each player beat, each counted as its wins minus its losses. Needs a playoff of 4, 8, 16 or 32.'
         : mode === 'unbeaten'
         ? 'Everyone who went through the Swiss without a loss chooses their playoff opponent, in seed order. The rest are drawn against each other, a different record against each other where possible. Needs a playoff of 4, 8, 16 or 32.'
         : 'The top half of the seeds each pick who they play, in seed order, instead of the bracket deciding. Needs a full bracket (4, 8, 16, 32...).';

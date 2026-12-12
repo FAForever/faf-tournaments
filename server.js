@@ -161,6 +161,9 @@ function loadDB() {
     if (!Array.isArray(t.mapDb)) t.mapDb = [];
     if (!Array.isArray(t.mapPools)) t.mapPools = [];
     if (!t.poolAssign || typeof t.poolAssign !== 'object') t.poolAssign = {};
+    // the 'beaten' tiebreak counts an opponent's wins minus its losses (decision 113); one finished
+    // before keeps counting wins, so its table stays as it was
+    if (t.beatenBy === undefined && t.status !== 'finished') t.beatenBy = 'net';
     if (t.lobbyOptions === undefined) t.lobbyOptions = '';
     if (t.mods === undefined) t.mods = '';
     if (t.imported === undefined) t.imported = false;
@@ -3509,6 +3512,7 @@ function publicView(t) {
     // The Swiss table in the server's own order, so the page never re-derives a tiebreak it could
     // get wrong (the 'beaten' one has a seeded coin flip in it), plus the numbers behind it.
     tiebreak: swissTiebreakMode(t),
+    beatenBy: t.beatenBy === 'net' ? 'net' : 'wins',
     swissOrder: (t.bracketType === 'swiss' && t.competition === 'team' && (t.status === 'running' || t.status === 'finished'))
       ? swissStandings(t).map(r => r.teamId) : null,
     swissSB: (t.bracketType === 'swiss' && t.competition === 'team') ? swissTiebreakValues(t) : null,
@@ -4450,6 +4454,7 @@ async function handleAPI(req, res, url) {
       // Swiss: how equal records are ordered ('gd' game difference, or 'beaten' - see lib/swiss.js).
       // The "3-0s pick from the 3-2s" option always seeds by the beaten score.
       tiebreak: tiebreakForPick(!!b.pickOpponents, cleanPickMode(b.pickMode), b.tiebreak),
+      beatenBy: 'net',   // decision 113
       // declared up front so the bracket can say so from the start (0 = play it out)
       stopAtAlive: intIn(b.stopAtAlive, 0, 128, 0),
       cfg: null, maps: {}, mapDb: [], mapPools: [], poolAssign: {},

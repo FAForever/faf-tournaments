@@ -374,7 +374,7 @@ function swissStandingsHTML(title) {
   return playoffHTML + finalHTML + `<div class="panel section"><h2>${title ? esc(title) : 'Swiss'} <span class="h2-strong">Standings</span></h2>
     ${note.length ? `<p class="muted small" style="margin:-4px 0 10px">${esc(note.join(' \u00b7 '))}</p>` : ''}
     ${byBeaten ? `<p class="muted small" style="margin:-4px 0 10px">${esc(swissTiebreakText('beaten'))}</p>` : ''}
-    <table><thead><tr><th>#</th><th>Team</th><th>W</th><th>L</th>${byBeaten ? '<th title="Sum of the Swiss scores (wins) of the opponents this player beat">Beaten opp.</th>' : ''}<th>Game diff</th>${head}</tr></thead><tbody>
+    <table><thead><tr><th>#</th><th>Team</th><th>W</th><th>L</th>${byBeaten ? '<th title="' + (beatenNetT() ? 'The opponents this player beat, each counted as its wins minus its losses, added up' : 'Sum of the Swiss scores (wins) of the opponents this player beat') + '">Beaten opp.</th>' : ''}<th>Game diff</th>${head}</tr></thead><tbody>
     ${rows.map((r, i) => `<tr class="${r.state === 'eliminated' || r.state === 'withdrawn' ? 'row-out' : ''} ${i === 0 ? 'rank1' : i === 1 ? 'rank2' : i === 2 ? 'rank3' : ''}"${r.state === 'withdrawn' ? ' data-withdrawn="1"' : ''}>
       <td class="mono">${i + 1}</td><td${bracketLabelTitle(r.id)}>${pcardBtns(r.id)}${esc(bracketLabel(r.id))}${T.championTeamId === r.id ? ' \u{1F3C6}' : ''}${r.state === 'withdrawn' && !cuts.on ? ' <span class="pill">Withdrawn</span>' : ''}</td>
       <td class="mono">${r.w}</td><td class="mono">${r.l}</td>${byBeaten ? `<td class="mono">${sbOf(r.id)}</td>` : ''}<td class="mono">${r.gd > 0 ? '+' : ''}${r.gd}</td>${stateCell(r)}</tr>`).join('')}
@@ -953,7 +953,7 @@ async function drawAdmin(el) {
             <input type="checkbox" id="af_swfast"${p.fast ? ' checked' : ''}> Fast pairing - a team's next round starts as soon as another team has finished the same round
           </label>
           <div style="margin-top:8px"><div class="muted small">Order within the same record</div>
-            <select id="af_tiebreak"><option value="gd"${T.tiebreak !== 'beaten' ? ' selected' : ''}>Game difference</option><option value="beaten"${T.tiebreak === 'beaten' ? ' selected' : ''}>Sum of the scores of the opponents beaten, then random</option></select>
+            <select id="af_tiebreak"><option value="gd"${T.tiebreak !== 'beaten' ? ' selected' : ''}>Game difference</option><option value="beaten"${T.tiebreak === 'beaten' ? ' selected' : ''}>The opponents beaten (their wins minus losses), then random</option></select>
             <div class="muted small" style="margin-top:4px">Decides the standings between equal records, and with a playoff stage who goes through, the playoff seeds and who picks first.</div></div>
 
           <label style="display:flex;align-items:center;gap:9px;cursor:pointer;text-transform:none;font-family:var(--body);font-size:13px;color:var(--text);margin-top:12px">
@@ -2076,7 +2076,7 @@ async function drawAdmin(el) {
         }
         if (g('af_pickWhat')) {
           g('af_pickWhat').textContent = mode === 'bottom'
-            ? 'Everyone who went through the Swiss without a loss chooses their playoff opponent from the ' + bottomRec + 's, in seed order. The rest are paired by seed, the best remaining against the lowest. Seeds follow the standings, then the sum of the scores of the opponents each player beat. Needs a playoff of 4, 8, 16 or 32. Can still be changed while the Swiss is played, on this tab.'
+            ? 'Everyone who went through the Swiss without a loss chooses their playoff opponent from the ' + bottomRec + 's, in seed order. The rest are paired by seed, the best remaining against the lowest. Seeds follow the standings, then the opponents each player beat, each counted as its wins minus its losses. Needs a playoff of 4, 8, 16 or 32. Can still be changed while the Swiss is played, on this tab.'
             : mode === 'unbeaten'
             ? 'Everyone who went through the Swiss without a loss chooses their playoff opponent, in seed order. The rest are drawn against each other, a different record against each other where possible. Needs a playoff of 4, 8, 16 or 32. Can still be changed while the Swiss is played, on this tab.'
             : 'The top half of the seeds each pick who they play, in seed order. Needs a full bracket (4, 8, 16, 32...).';
