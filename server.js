@@ -945,6 +945,8 @@ function predictMineState(p, s) {
   }
   return 1;
 }
+// The prize's picture (decision 111), kept with the description pictures: its address, or ''.
+function predictPrizeImg(pr) { return (pr && pr.prizeImg) ? '/desc-images/' + encodeURIComponent(pr.prizeImg) : ''; }
 // The few facts the tournament page needs on every poll: whether to show the tab, what is open,
 // and whether this viewer has predicted. Nobody's picks.
 function predictSummary(t, sess) {
@@ -953,7 +955,7 @@ function predictSummary(t, sess) {
   const pr = t.predict || {};
   const preds = t.predictions || {};
   const mine = (sess && sess.fafId && preds[String(sess.fafId)]) || null;
-  const out = { on: pr.off ? 0 : 1, prize: pr.prize || '', count: Object.keys(preds).length, stages: [], mine: {} };
+  const out = { on: pr.off ? 0 : 1, prize: pr.prize || '', prizeImg: predictPrizeImg(pr), count: Object.keys(preds).length, stages: [], mine: {} };
   for (const s of stages) {
     out.stages.push({ key: s.key, label: s.label, state: s.state });
     const st = predictMineState(mine && mine[s.key], s);
@@ -971,7 +973,7 @@ function predictionsView(t, sess, organizer, ofFid) {
   const mine = meFid ? preds[meFid] : null;
   const ofPred = (ofFid && preds[ofFid]) ? preds[ofFid] : null;
   const out = {
-    on: pr.off ? 0 : 1, prize: pr.prize || '', loggedIn: meFid ? 1 : 0, me: meFid, organizer: organizer ? 1 : 0,
+    on: pr.off ? 0 : 1, prize: pr.prize || '', prizeImg: predictPrizeImg(pr), loggedIn: meFid ? 1 : 0, me: meFid, organizer: organizer ? 1 : 0,
     count: Object.keys(preds).length, finished: t.status === 'finished' ? 1 : 0, stages: [], board: [],
     of: ofPred ? { fafId: ofFid, name: ofPred.name || ('FAF ' + ofFid) } : null
   };
@@ -2017,6 +2019,7 @@ function contentFp(t) {
   // Added only when present, so a tournament without them keeps the fingerprint it had: a pending
   // request must not turn stale because the server was updated.
   if (Array.isArray(t.rewardPlaces) && t.rewardPlaces.length) pick.places = [t.rewardCur || '', t.rewardPlaces.map(r => [r.place, r.text, r.amount])];
+  if (t.predict && t.predict.prizeImg) pick.predictPrizeImg = t.predict.prizeImg;
   return crypto.createHash('sha256').update(JSON.stringify(pick)).digest('hex').slice(0, 24);
 }
 // Every account that changed what the public will read while this was a draft. The creator is
@@ -3042,7 +3045,8 @@ function chatMentionPlayer(t, token) {
 //   A site message posted there: dcOut, and for 30 days dcmh (keyed hash of its copy's id), dcmx
 //     (that id, sealed), dcmAt; or dcFail. A quote of a Discord message: replyTo {id, x: sealed {who, text}, at}.
 //   Someone from Discord muted on the site: t.chatMutes['dch:' + hash] = {at, nameX (sealed), dc: 1}.
-//   The webhooks: db.discordHooks[hash of the channel id] = {x: sealed {id, token}}.
+//   The webhooks: db.discordHooks[hash of the channel id] = {x: sealed {id, token}}; one a site admin
+//     added (decision 110): {x: sealed {id, token, ch: the channel id}, admin: 1, by, at}.
 // chat_read opens all of it for the page (chatPlainMsg); logs and notes name no channel.
 let dcBot = null;
 // The keys come from the bot token, which is in the environment only. A new token makes what was
@@ -3072,9 +3076,40 @@ function dcOpenJSON(blob) { const s = dcUnseal(blob); if (s == null) return null
 function dcHash(kind, id) { return DC_HKEY ? crypto.createHmac('sha256', DC_HKEY).update(kind + ':' + String(id)).digest('base64url').slice(0, 22) : ''; }
 const dcHookStore = {
   get: id => { const h = db.discordHooks[dcHash('c', id)]; const o = h ? dcOpenJSON(h.x) : null; return o && o.token ? { id: o.id, token: o.token } : null; },
-  set: (id, h) => { db.discordHooks[dcHash('c', id)] = { x: dcSealJSON({ id: h.id, token: h.token }) }; saveDB(); },
-  drop: id => { delete db.discordHooks[dcHash('c', id)]; saveDB(); }
+  // meta {by, at}: a webhook a Discord admin made, added by a site admin (decision 110)
+  set: (id, h, meta) => {
+    db.discordHooks[dcHash('c', id)] = meta
+      ? { x: dcSealJSON({ id: h.id, token: h.token, ch: String(id) }), admin: 1, by: meta.by || '', at: meta.at || now() }
+      : { x: dcSealJSON({ id: h.id, token: h.token }) };
+    saveDB();
+  },
+  drop: id => { delete db.discordHooks[dcHash('c', id)]; saveDB(); },
+  // the ones site admins added: [{key, channelId, by, at}]
+  added: () => Object.keys(db.discordHooks || {}).map(key => {
+    const h = db.discordHooks[key];
+    const o = h && h.admin ? dcOpenJSON(h.x) : null;
+    return o && o.ch ? { key, channelId: o.ch, by: h.by || '', at: h.at || 0 } : null;
+  }).filter(Boolean).sort((a, b) => b.at - a.at)
 };
+// Site admin -> Discord (decision 110): the bot's state and the webhooks site admins added, each
+// with the tournaments whose chat is linked in its channel or the channel's threads.
+function dcConsoleView() {
+  if (!dcBot) return { set: 0 };
+  const st = dcBot.status();
+  const links = [];
+  for (const t of Object.values(db.tournaments)) {
+    const L = t && t.discord ? dcLink(t) : null;
+    if (L) links.push({ parentId: L.parentId, name: t.name || t.id, id: t.id });
+  }
+  return {
+    set: 1, state: st.state, error: st.error || '', bot: st.bot || '', guild: st.guild || '', readsAll: st.readsAll ? 1 : 0,
+    hooks: dcHookStore.added().map(h => {
+      const info = dcBot.channelInfo(h.channelId);
+      return { key: h.key, name: info.name, seen: info.seen ? 1 : 0, by: h.by, at: h.at,
+        linked: links.filter(l => l.parentId === h.channelId).map(l => ({ id: l.id, name: l.name })) };
+    })
+  };
+}
 // The link of t, opened (and remembered while its sealed form is the same); null: none, or unreadable.
 const dcLinks = new Map();
 function dcLink(t) {
@@ -4777,7 +4812,9 @@ async function handleAPI(req, res, url) {
         proposals: PROPOSALS_ON ? proposalQueue(req) : null,
         linkSites: linkSites(), linkSitesDefault: LINKS.DEFAULT_SITES,
         // "live now" on the Livestream panel (decision 57): site admins only, secrets never sent
-        live: LIVE.settings()
+        live: LIVE.settings(),
+        // the Discord bot and the webhooks site admins added (decision 110): site admins only
+        discord: dcConsoleView()
       });
     }
 
@@ -4790,6 +4827,40 @@ async function handleAPI(req, res, url) {
       saveDB();
       if (d !== was) audit(req, 'proposal_days_changed', { detail: was + ' -> ' + d + ' days' });
       return json(res, 200, { ok: true, days: proposalDays() });
+    }
+
+    // ---- webhooks from Discord admins (decision 110): site admins only (not in DIRECTOR_ACTS) ----
+    // Where the bot may not make its own webhook (no Manage Webhooks), a Discord admin makes one in the
+    // channel and a site admin adds its link here: checked with Discord, kept sealed, and used for that
+    // channel and every thread in it. The log names the channel, never the link.
+    if (act === 'discord_hook_add') {
+      if (!dcBot) return bad(res, 'Discord is not set up on this site');
+      if (!dcBot.ready()) return bad(res, 'The Discord bot is not connected right now' + (dcBot.status().error ? ': ' + dcBot.status().error : ''));
+      const r = await dcBot.checkHook(String(b.url || '').slice(0, 400));
+      if (r.error) return bad(res, r.error);
+      dcHookStore.set(r.channelId, { id: r.id, token: r.token }, { by: actorOf(req).name || '', at: now() });
+      // links in that channel or its threads that could not post work again (the next send says if not)
+      for (const x of Object.values(db.tournaments)) {
+        if (!x || !x.discord) continue;
+        const L = dcLink(x);
+        if (L && L.parentId === r.channelId && /^The bot may not post in /.test(L.error || '')) { delete L.error; delete L.errorAt; dcPut(x, L); }
+      }
+      saveDB();
+      audit(req, 'discord_webhook_added', { detail: r.name ? '#' + r.name : 'a channel the bot cannot see' });
+      const view = dcConsoleView();
+      const mine = (view.hooks || []).find(h => h.key === dcHash('c', r.channelId));
+      return json(res, 200, { ok: true, name: r.name, seen: r.seen ? 1 : 0, linked: mine ? mine.linked.length : 0, discord: view });
+    }
+    if (act === 'discord_hook_remove') {
+      const key = String(b.key || '');
+      const h = Object.prototype.hasOwnProperty.call(db.discordHooks || {}, key) ? db.discordHooks[key] : null;
+      if (!h || !h.admin) return bad(res, 'That webhook is not on the list any more');
+      const o = dcOpenJSON(h.x);
+      const name = (o && o.ch && dcBot) ? dcBot.channelInfo(o.ch).name : '';
+      delete db.discordHooks[key];
+      saveDB();
+      audit(req, 'discord_webhook_removed', { detail: name ? '#' + name : 'a channel the bot cannot see' });
+      return json(res, 200, { ok: true, discord: dcConsoleView() });
     }
 
     // ---- "live now" settings (decision 57): site admins only (not in DIRECTOR_ACTS) ----
@@ -8899,6 +8970,9 @@ async function handleAPI(req, res, url) {
         : ': what is written here shows on the site, and the other way around.'));
       return json(res, 200, { ok: true, link: dcView(t, true) });
     }
+    // A webhook a Discord admin made for the bot in a channel (decision 110), pasted as its link: the
+    // bot posts through it in that channel and all its threads, so it does not need Manage Webhooks
+    // there. Site-wide (kept per channel, sealed); no channel names in the logs (decision 105).
     if (sub === 'discord_unlink') {
       if (!mayLinkDiscord(t, req, b.admin)) return json(res, 403, { error: 'Only site admins and tournament directors can link the chat with Discord' });
       if (!t.discord) return bad(res, 'The global chat is not linked with Discord');
@@ -10488,8 +10562,8 @@ async function handleAPI(req, res, url) {
     }
 
     // ---- predictions: settings (organizer) ----
-    // on/off, the prize for a perfect prediction, and closing a stage early (or reopening it while
-    // none of its matches has been played).
+    // on/off, the prize for a perfect prediction and its picture (decision 111), and closing a stage
+    // early (or reopening it while none of its matches has been played).
     if (sub === 'predict_config') {
       if (!canOrganize(t, req, b)) return json(res, 403, { error: 'Organizer rights required' });
       const pr = Object.assign({}, t.predict || {});
@@ -10518,6 +10592,18 @@ async function handleAPI(req, res, url) {
           did.push('reopened predictions for the ' + s.label);
         }
         if (!Object.keys(pr.locked).length) delete pr.locked;
+      }
+      // the prize's picture (an avatar, say): a data URL, kept with the description pictures, up to 5MB.
+      // Last, so nothing above can refuse the request after the file is written.
+      if (b.prizeImageRemove) {
+        if (pr.prizeImg) { deleteDescImage(pr.prizeImg); delete pr.prizeImg; did.push('removed the picture of the prediction prize'); }
+      } else if (b.prizeImage !== undefined) {
+        let fname;
+        try { fname = saveDescImage(b.prizeImage); } catch (e) { return bad(res, e.message); }
+        const had = pr.prizeImg;
+        if (had) deleteDescImage(had);
+        pr.prizeImg = fname;
+        did.push(had ? 'replaced the picture of the prediction prize' : 'added a picture for the prediction prize');
       }
       if (Object.keys(pr).length) t.predict = pr; else delete t.predict;
       for (const d of did) tlog(t, req, b.admin, d);

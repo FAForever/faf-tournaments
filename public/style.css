@@ -1845,6 +1845,13 @@ tr.row-out > td { opacity: .55; }
 /* ---------- Predictions ---------- */
 .pred-prize { margin-top: 12px; padding: 10px 14px; border: 1px solid #ffb44766; background: var(--amber-dim); border-radius: 4px; color: var(--text); font-size: 14px; }
 .pred-prize-k { font-family: var(--mono); font-size: 10px; letter-spacing: 1px; text-transform: uppercase; color: var(--amber); margin-right: 8px; }
+/* the prize's picture (decision 111): a tiny one (a FAF avatar) shown three times its size, sharp */
+.pred-prize { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
+.pred-prize-img { display: block; max-width: min(100%, 260px); max-height: 140px; border-radius: 3px; }
+.pred-prize-img.pix { height: 60px; width: auto; max-height: none; image-rendering: pixelated; }
+.pred-prize-pic { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-top: 8px; }
+.pred-prize-thumb { height: 40px; width: auto; max-width: 120px; object-fit: contain; border: 1px solid var(--line-solid); border-radius: 3px; background: #ffffff08; }
+.pred-prize-thumb.pix { image-rendering: pixelated; }
 .pred-state { font-family: var(--mono); font-size: 9px; letter-spacing: .5px; padding: 1px 5px; border-radius: 3px; margin-left: 4px; vertical-align: 1px; border: 1px solid var(--line-solid); }
 .pred-state.open { color: #3fb950; border-color: #2ea04366; }
 .pred-state.locked { color: var(--muted); }
