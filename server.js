@@ -3161,7 +3161,12 @@ function dcAuthorName(d) {
 function dcText(d) {
   const users = {};
   for (const u of (d.mentions || [])) users[u.id] = (u.member && u.member.nick) || u.global_name || u.username;
-  let text = DISCORD.fromDiscordText(d.content, { user: id => users[id], role: id => dcBot ? dcBot.roleName(id) : '', channel: id => dcBot ? dcBot.channelName(id) : '' }).trim();
+  // a mention of the bot itself is how a message gets to the site when the bot may not read the
+  // rest (decision 109): it is not part of what was said
+  let content = String(d.content || '');
+  const botId = dcBot ? dcBot.botId() : '';
+  if (botId) content = content.replace(new RegExp('[ \\t]*<@!?' + botId + '>[ \\t]*', 'g'), ' ');
+  let text = DISCORD.fromDiscordText(content, { user: id => users[id], role: id => dcBot ? dcBot.roleName(id) : '', channel: id => dcBot ? dcBot.channelName(id) : '' }).trim();
   const extra = [];
   for (const a of (d.attachments || [])) extra.push('[file: ' + String(a.filename || 'file').slice(0, 60) + ']');
   for (const st of (d.sticker_items || [])) extra.push('[sticker: ' + String(st.name || '').slice(0, 40) + ']');
@@ -3352,6 +3357,8 @@ function dcView(t, withError) {
   if (!dcBot || !L) return null;
   const v = { kind: L.kind, name: L.name, parentName: L.parentName || '', where: dcWhere(L), url: dcUrl(L), at: L.at };
   if (withError && L.error) v.error = L.error;
+  // the bot may not read every message (decision 109): only those that mention it come here
+  if (dcBot.ready() && !dcBot.readsAll()) { v.mentionOnly = 1; v.bot = dcBot.status().bot || DISCORD.HOOK_NAME; }
   return v;
 }
 // Discord's data no longer than needed (decision 105): copies from Discord after DC_KEEP_MS (and
@@ -8878,11 +8885,18 @@ async function handleAPI(req, res, url) {
       dcPut(t, L);
       // no channel names in the log or the chat: they are Discord's data (decision 105); the panel and the chat's bar show them
       tlog(t, req, b.admin, old ? 'moved the Discord chat link to another Discord ' + L.kind : 'linked the global chat with a Discord ' + L.kind);
-      dcNote(t, 'The global chat is now linked with a Discord ' + L.kind + ': what is written here shows there, and the other way around.');
+      // without Message Content (decision 109) only what mentions the bot comes from Discord: say so
+      const viaMention = !dcBot.readsAll();
+      const botName = dcBot.status().bot || DISCORD.HOOK_NAME;
+      dcNote(t, 'The global chat is now linked with a Discord ' + L.kind + (viaMention
+        ? ': what is written here shows there, and on Discord messages that start with @' + botName + ' show here.'
+        : ': what is written here shows there, and the other way around.'));
       saveDB();
       const page = siteOrigin() ? ' <' + siteOrigin() + '/t/' + t.id + '?tab=chat>' : '';
       if (old) dcAnnounce(old, 'This ' + old.kind + ' is no longer linked with the chat of **' + DISCORD.quiet(t.name) + '** on FAF Tournaments.');
-      dcAnnounce(L, 'This ' + L.kind + ' is now linked with the global chat of **' + DISCORD.quiet(t.name) + '** on FAF Tournaments' + page + ': what is written here shows on the site, and the other way around.');
+      dcAnnounce(L, 'This ' + L.kind + ' is now linked with the global chat of **' + DISCORD.quiet(t.name) + '** on FAF Tournaments' + page + (viaMention
+        ? ': what is written there shows here. To write to the site from here, start your message with <@' + dcBot.botId() + '>.'
+        : ': what is written here shows on the site, and the other way around.'));
       return json(res, 200, { ok: true, link: dcView(t, true) });
     }
     if (sub === 'discord_unlink') {
