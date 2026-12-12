@@ -2731,7 +2731,8 @@ const SA_ACTION_LABEL = {
   caster_access_requested: 'Asked for the caster role',
   caster_access_granted: 'Gave the caster role',
   caster_access_denied: 'Denied the caster role',
-  caster_access_revoked: 'Removed the caster role'
+  caster_access_revoked: 'Removed the caster role',
+  discord_webhook_saved: 'Saved a Discord webhook'
 };
 // An action without a label above (a new one) still reads as words, not as series_updated.
 function saActionLabel(a) {

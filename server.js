@@ -8899,6 +8899,27 @@ async function handleAPI(req, res, url) {
         : ': what is written here shows on the site, and the other way around.'));
       return json(res, 200, { ok: true, link: dcView(t, true) });
     }
+    // A webhook a Discord admin made for the bot in a channel (decision 110), pasted as its link: the
+    // bot posts through it in that channel and all its threads, so it does not need Manage Webhooks
+    // there. Site-wide (kept per channel, sealed); no channel names in the logs (decision 105).
+    if (sub === 'discord_webhook') {
+      if (!mayLinkDiscord(t, req, b.admin)) return json(res, 403, { error: 'Only site admins and tournament directors can link the chat with Discord' });
+      if (!dcBot) return bad(res, 'Discord is not set up on this site');
+      if (!dcBot.ready()) return bad(res, 'The Discord bot is not connected right now' + (dcBot.status().error ? ': ' + dcBot.status().error : ''));
+      const r = await dcBot.adoptHook(String(b.url || '').slice(0, 400));
+      if (r.error) return bad(res, r.error);
+      // links in that channel or its threads that could not post work again (the next send says if not)
+      for (const x of Object.values(db.tournaments)) {
+        if (!x || !x.discord) continue;
+        const L = dcLink(x);
+        if (L && L.parentId === r.channelId && /^The bot may not post in /.test(L.error || '')) { delete L.error; delete L.errorAt; dcPut(x, L); }
+      }
+      const here = dcLink(t);
+      saveDB();
+      tlog(t, req, b.admin, 'saved a Discord webhook for the chat link');
+      audit(req, 'discord_webhook_saved', { tournamentId: t.id, tournamentName: t.name, detail: 'a webhook made by a Discord admin' });
+      return json(res, 200, { ok: true, name: r.name, seen: r.seen ? 1 : 0, here: (here && here.parentId === r.channelId) ? 1 : 0 });
+    }
     if (sub === 'discord_unlink') {
       if (!mayLinkDiscord(t, req, b.admin)) return json(res, 403, { error: 'Only site admins and tournament directors can link the chat with Discord' });
       if (!t.discord) return bad(res, 'The global chat is not linked with Discord');

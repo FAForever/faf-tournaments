@@ -61,6 +61,15 @@ function dchatInner() {
         <p class="muted small">The bot is in <strong>${esc(D.status.guild || 'the FAF Discord')}</strong>. The list has the channels and threads it may use there, which the Discord admins decide. A thread that is not listed (an archived one) can be pasted as a link: right-click it in Discord, Copy Link.</p>`;
     }
   }
+  // a webhook a Discord admin made, pasted when the bot may not make its own (decision 110)
+  if (may && D && D.status && D.status.state === 'ready') {
+    const hookOpen = /Manage Webhooks/.test((L && L.error) || '') || !!_dcp.hookOpen;
+    h += `<details class="dc-hookbox"${hookOpen ? ' open' : ''}><summary>The bot is missing Manage Webhooks? Use a webhook from a Discord admin</summary>
+      <p class="muted small">A Discord admin can make a webhook instead of giving the bot that permission: in the channel's settings, Integrations, Webhooks, New Webhook, then Copy Webhook URL. Made on a channel, it works for every thread in it. Paste it here: it is kept encrypted and used only to post the chat's messages there.</p>
+      <div class="dc-pick"><input type="password" id="dcHook" placeholder="https://discord.com/api/webhooks/..." autocomplete="off" spellcheck="false">
+        <button class="btn small" id="dcHookGo"${_dcp.busy ? ' disabled' : ''}>Use webhook</button></div>
+    </details>`;
+  }
   // the bot may not read every message (decision 109): only those that mention it come here
   const viaBot = (L && L.mentionOnly) ? (L.bot || 'the bot') : ((D && D.status && D.status.state === 'ready' && D.status.readsAll === 0) ? (D.status.bot || 'the bot') : '');
   if (viaBot) h += '<div class="dc-note small">Discord has not allowed the bot to read every message, so from Discord only messages that start with <strong>@' + esc(viaBot) + '</strong> come here (the mention is left out). Everything written here still shows on Discord. Once Discord allows it, restart the site and every message comes through again.</div>';
@@ -76,10 +85,13 @@ function dchatPaint() {
   const keep = (a && box.contains(a) && a.id) ? '#' + a.id : null;
   const pasted = /** @type {HTMLInputElement} */ (box.querySelector('#dcPaste'));
   const picked = /** @type {HTMLSelectElement} */ (box.querySelector('#dcPick'));
-  const pv = pasted ? pasted.value : '', sv = picked ? picked.value : '';
+  const hooked = /** @type {HTMLInputElement} */ (box.querySelector('#dcHook'));
+  const pv = pasted ? pasted.value : '', sv = picked ? picked.value : '', hv = hooked ? hooked.value : '';
   box.innerHTML = dchatInner();
   const p2 = /** @type {HTMLInputElement} */ (box.querySelector('#dcPaste'));
   if (p2) p2.value = pv;
+  const h2 = /** @type {HTMLInputElement} */ (box.querySelector('#dcHook'));
+  if (h2) h2.value = hv;
   const s2 = /** @type {HTMLSelectElement} */ (box.querySelector('#dcPick'));
   if (s2 && sv) s2.value = sv;
   wireDchatAdmin(box);
@@ -121,7 +133,28 @@ function wireDchatAdmin(root) {
       toast(e.message, true);
       _dcp.busy = false;
       go.disabled = false;
+      // missing Manage Webhooks: open the box for a webhook from a Discord admin (decision 110)
+      if (/Manage Webhooks/.test(e.message || '') && !_dcp.hookOpen) { _dcp.hookOpen = true; dchatPaint(); }
     }
+  };
+  const hookGo = /** @type {HTMLButtonElement} */ (box.querySelector('#dcHookGo'));
+  const hookBox = /** @type {HTMLDetailsElement} */ (box.querySelector('.dc-hookbox'));
+  if (hookBox) hookBox.ontoggle = () => { _dcp.hookOpen = hookBox.open; };
+  if (hookGo) hookGo.onclick = async () => {
+    const inp = /** @type {HTMLInputElement} */ (box.querySelector('#dcHook'));
+    const v = ((inp && inp.value) || '').trim();
+    if (!v) { toast('Paste the webhook link first', true); return; }
+    hookGo.disabled = true;
+    try {
+      const r = await api('/api/t/' + T.id + '/discord_webhook', { url: v, admin: adminToken() });
+      if (inp) inp.value = '';
+      toast(r.here ? 'Webhook saved: the chat\'s messages go to Discord through it now'
+        : r.seen ? 'Webhook saved: #' + (r.name || 'that channel') + ' and its threads can be linked now'
+        : 'Webhook saved, but the bot cannot see that channel yet: a Discord admin has to let it (View Channel)', !r.here && !r.seen);
+      _dcp.hookOpen = false;
+      if (T.discordChat) await refresh();
+      else dchatLoad(true);
+    } catch (e) { toast(e.message, true); hookGo.disabled = false; }
   };
   const un = /** @type {HTMLButtonElement} */ (box.querySelector('#dcUnlink'));
   if (un) un.onclick = async () => {
