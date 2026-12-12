@@ -2182,12 +2182,12 @@ async function renderSiteAdmin() {
   const director = !siteAdmin() && isDirector;
   const apOn = approvalsOn();   // without FAF login there is nothing to approve (legacy publishing)
   const prOn = typeof proposalsOn === 'function' && proposalsOn();   // proposals to the TD team (decision 59)
-  const validTabs = (director ? ['approvals', 'proposals', 'requests', 'directors', 'bans', 'links', 'logs', 'archived', 'articles'] : ['approvals', 'proposals', 'requests', 'siteadmins', 'directors', 'bans', 'links', 'live', 'logs', 'archived', 'articles'])
+  const validTabs = (director ? ['approvals', 'proposals', 'requests', 'directors', 'bans', 'links', 'logs', 'archived', 'articles'] : ['approvals', 'proposals', 'requests', 'siteadmins', 'directors', 'bans', 'links', 'live', 'discord', 'logs', 'archived', 'articles'])
     .filter(k => (apOn || k !== 'approvals') && (prOn || k !== 'proposals'));
   if (validTabs.indexOf(saTab) < 0) saTab = validTabs[0];
   app.innerHTML = `<div class="page">
     <h1 style="margin:0 0 14px">Site admin${director ? ' <span class="muted" style="font-size:14px;font-weight:400">(tournament director)</span>' : ''}</h1>
-    ${director ? '<p class="muted small" style="margin:-8px 0 12px">As a tournament director you have the whole console except <strong>Site Admins</strong> and <strong>Livestreams</strong>: ' + (apOn ? 'publishing approvals, ' : '') + (prOn ? 'tournament proposals, ' : '') + 'access requests, the director roster, tournament bans, allowed links, logs, archived tournaments and the FAQ / Rules articles.</p>' : ''}
+    ${director ? '<p class="muted small" style="margin:-8px 0 12px">As a tournament director you have the whole console except <strong>Site Admins</strong>, <strong>Livestreams</strong> and <strong>Discord</strong>: ' + (apOn ? 'publishing approvals, ' : '') + (prOn ? 'tournament proposals, ' : '') + 'access requests, the director roster, tournament bans, allowed links, logs, archived tournaments and the FAQ / Rules articles.</p>' : ''}
     <div class="tabs" style="margin-bottom:14px">
       ${apOn ? `<button class="tab ${saTab === 'approvals' ? 'active' : ''}" data-satab="approvals">Approvals${(saData && saData.publishing && saData.publishing.pending.length) ? ' (' + saData.publishing.pending.length + ')' : ''}</button>` : ''}
       ${prOn ? `<button class="tab ${saTab === 'proposals' ? 'active' : ''}" data-satab="proposals">Proposals${(saData && saData.proposals && saData.proposals.pending.length) ? ' (' + saData.proposals.pending.length + ')' : ''}</button>` : ''}
@@ -2197,6 +2197,7 @@ async function renderSiteAdmin() {
       <button class="tab ${saTab === 'bans' ? 'active' : ''}" data-satab="bans">Tournament bans${(saData && (saData.bans || []).length) ? ' (' + saData.bans.length + ')' : ''}</button>
       <button class="tab ${saTab === 'links' ? 'active' : ''}" data-satab="links">Allowed links</button>
       ${director ? '' : `<button class="tab ${saTab === 'live' ? 'active' : ''}" data-satab="live">Livestreams</button>`}
+      ${director ? '' : `<button class="tab ${saTab === 'discord' ? 'active' : ''}" data-satab="discord">Discord</button>`}
       <button class="tab ${saTab === 'logs' ? 'active' : ''}" data-satab="logs">Logs</button>
       <button class="tab ${saTab === 'archived' ? 'active' : ''}" data-satab="archived">Archived${(saData && (saData.archived || []).length) ? ' (' + saData.archived.length + ')' : ''}</button>
       <button class="tab ${saTab === 'articles' ? 'active' : ''}" data-satab="articles">Articles</button>
@@ -2221,6 +2222,7 @@ async function renderSiteAdmin() {
   else if (saTab === 'proposals') drawSaProposals(body);
   else if (saTab === 'links') drawSaLinks(body);
   else if (saTab === 'live') drawSaLive(body);
+  else if (saTab === 'discord') drawSaDiscord(body);
   else if (saTab === 'requests') drawSaRequests(body);
   else if (saTab === 'siteadmins') drawSaSiteAdmins(body);
   else if (saTab === 'directors') drawSaDirectors(body);
@@ -2731,7 +2733,9 @@ const SA_ACTION_LABEL = {
   caster_access_requested: 'Asked for the caster role',
   caster_access_granted: 'Gave the caster role',
   caster_access_denied: 'Denied the caster role',
-  caster_access_revoked: 'Removed the caster role'
+  caster_access_revoked: 'Removed the caster role',
+  discord_webhook_added: 'Added a Discord webhook',
+  discord_webhook_removed: 'Removed a Discord webhook'
 };
 // An action without a label above (a new one) still reads as words, not as series_updated.
 function saActionLabel(a) {
@@ -3142,6 +3146,61 @@ function drawSaLive(el) {
   }; };
   test($('lvTwTest'), $('lvTwOut'), 'twitch');
   test($('lvYtTest'), $('lvYtOut'), 'youtube');
+}
+
+// Site admin -> Discord (decision 110): the bot's state, and the webhooks Discord admins made for it
+// where it may not make its own (no Manage Webhooks). Site admins only.
+function drawSaDiscord(el) {
+  const D = (saData && saData.discord) || null;
+  if (!D || !D.set) {
+    el.innerHTML = '<div class="panel section"><h2>Discord <span class="h2-strong">bot</span></h2><p class="muted small">Discord is not set up on this site: the bot token (<code>DISCORD_BOT_TOKEN</code>) is not in the server&#39;s settings.</p></div>';
+    return;
+  }
+  const ready = D.state === 'ready';
+  const state = ready
+    ? '<span class="idbadge pubchip pub-ok">connected</span> <span class="muted small">to <strong>' + esc(D.guild || 'the Discord server') + '</strong> as <strong>' + esc(D.bot || 'the bot') + '</strong></span>'
+    : '<span class="idbadge pubchip">' + (D.state === 'connecting' ? 'connecting' : 'not working') + '</span>' + (D.error ? ' <span class="warn small">' + esc(D.error) + '</span>' : '');
+  const hooks = D.hooks || [];
+  const rows = hooks.length ? hooks.map(h => `<div class="sa-req">
+      <div class="sa-req-main"><div class="sa-req-name">${h.name ? '#' + esc(h.name) : '<span class="muted">a channel the bot cannot see</span>'}</div>
+        <div class="muted small">Added ${esc(fmtWhen(h.at))}${h.by ? ' by ' + esc(h.by) : ''}. ${h.linked.length ? 'Linked chats: ' + h.linked.map(l => '<a href="/t/' + esc(l.id) + '">' + esc(l.name) + '</a>').join(', ') : 'No chat is linked there yet.'}</div>
+        ${h.seen ? '' : '<div class="warn small">The bot cannot see this channel: a Discord admin has to let it (View Channel).</div>'}</div>
+      <div class="sa-req-act"><button class="btn danger small" data-dchook="${esc(h.key)}" data-dcname="${esc(h.name || '')}">Remove</button></div>
+    </div>`).join('') : '<div class="empty">None added yet.</div>';
+  el.innerHTML = `<div class="panel section sa-discord">
+    <h2>Discord <span class="h2-strong">bot</span></h2>
+    <div class="live-state"><div><strong>Bot</strong> ${state}</div>${ready && !D.readsAll ? '<div class="muted small">Discord has not allowed it to read every message, so from Discord only messages that start with @' + esc(D.bot || 'the bot') + ' come to the site.</div>' : ''}</div>
+    <p class="muted small">Each tournament&#39;s chat is linked with a channel or thread in that tournament&#39;s Admin -&gt; Info, by site admins and tournament directors.</p>
+    <h3 class="live-h3">Webhooks from Discord admins</h3>
+    <p class="muted small">The bot posts the chats&#39; messages through a webhook in the channel, and makes one itself where it has <strong>Manage Webhooks</strong>. Where it does not, a Discord admin can make one: in the channel&#39;s settings, Integrations, Webhooks, New Webhook, then Copy Webhook URL. Add the link here. One webhook works for the channel and every thread in it. The link is kept encrypted and never shown again: anyone who has it can post in that channel.</p>
+    <div id="sdHooks">${rows}</div>
+    <div class="live-row"><input type="password" id="sdHook" maxlength="400" autocomplete="off" spellcheck="false" placeholder="https://discord.com/api/webhooks/...">
+      <button class="btn primary small" id="sdHookGo" type="button"${ready ? '' : ' disabled'}>Add webhook</button></div>
+  </div>`;
+  const go = /** @type {HTMLButtonElement} */ (el.querySelector('#sdHookGo'));
+  go.onclick = async () => {
+    const inp = /** @type {HTMLInputElement} */ (el.querySelector('#sdHook'));
+    const v = (inp.value || '').trim();
+    if (!v) { toast('Paste the webhook link first', true); return; }
+    go.disabled = true;
+    try {
+      const r = await saPost('discord_hook_add', { url: v });
+      saData.discord = r.discord;
+      const where = '#' + (r.name || 'that channel');
+      toast(!r.seen ? 'Webhook added, but the bot cannot see that channel yet: a Discord admin has to let it (View Channel)'
+        : r.linked ? 'Webhook added: the chats linked in ' + where + ' post through it now'
+        : 'Webhook added: ' + where + ' and its threads can be linked now', !r.seen);
+      drawSaDiscord(el);
+    } catch (e) { toast(e.message, true); go.disabled = false; }
+  };
+  el.querySelectorAll('[data-dchook]').forEach(b => /** @type {HTMLButtonElement} */ (b).onclick = async () => {
+    const btn = /** @type {HTMLButtonElement} */ (b);
+    const name = btn.dataset.dcname ? '#' + btn.dataset.dcname : 'that channel';
+    if (!confirm('Remove the webhook for ' + name + '? Chats linked there stop going to Discord, unless the bot gets Manage Webhooks there or a new webhook is added. The webhook itself stays in Discord.')) return;
+    btn.disabled = true;
+    try { const r = await saPost('discord_hook_remove', { key: btn.dataset.dchook }); saData.discord = r.discord; toast('Webhook removed'); drawSaDiscord(el); }
+    catch (e) { toast(e.message, true); btn.disabled = false; }
+  });
 }
 
 async function saPost(action, body) {

@@ -183,7 +183,7 @@ function renderPredictions(el, raw) {
       : 'Predict the winner of every match - a win is a win, the score does not matter.'}
       ${swiss ? ' The Swiss stage is predicted as every team\u2019s final record, because its later pairings depend on results. The matches after it open as a second stage once the Swiss is over.' : ''}
       Predictions close as soon as the first match ${stages.length > 1 ? 'of a stage ' : ''}is played, and stay private until then.</p>
-    ${data.prize ? '<div class="pred-prize"><span class="pred-prize-k">Prize for a perfect prediction</span> ' + esc(data.prize) + '</div>' : ''}
+    ${(data.prize || data.prizeImg) ? '<div class="pred-prize">' + (data.prizeImg ? '<img class="pred-prize-img" src="' + esc(data.prizeImg) + '" alt="' + esc(data.prize || 'The prize') + '">' : '') + '<div><span class="pred-prize-k">Prize for a perfect prediction</span> ' + esc(data.prize || '') + '</div></div>' : ''}
     ${!data.on ? '<p class="warn small" style="margin:10px 0 0">Predictions are switched off for this tournament.</p>' : ''}
   </div>`;
 
@@ -408,6 +408,11 @@ function predOrgHTML(data) {
     </label>
     <label>Prize for a perfect prediction <span class="muted small">(optional - shown at the top of this tab)</span></label>
     <div style="display:flex;gap:8px;align-items:center"><input type="text" id="predPrize" maxlength="120" value="${esc(data.prize || '')}" placeholder="e.g. 50 USD, or a custom avatar" style="flex:1;min-width:0"><button class="btn ghost small" id="predPrizeSave" style="flex:none">Save prize</button></div>
+    <div class="pred-prize-pic">${data.prizeImg ? '<img class="pred-prize-thumb" src="' + esc(data.prizeImg) + '" alt="The prize&#39;s picture">' : ''}
+      <input type="file" id="predPrizeFile" accept="image/png,image/jpeg,image/gif,image/webp,image/bmp" hidden>
+      <button class="btn ghost small" id="predPrizePic">${data.prizeImg ? 'Replace picture' : 'Add a picture'}</button>
+      ${data.prizeImg ? '<button class="btn ghost small" id="predPrizePicDel">Remove picture</button>' : ''}
+      <span class="muted small">Optional, e.g. the avatar: shown with the prize. png, jpg, gif or webp, up to 5MB.</span></div>
     <p class="muted small" style="margin:10px 0 6px">${data.count} prediction${data.count === 1 ? '' : 's'} so far${stale ? ', ' + stale + ' made for an earlier draw' : ''}. A stage closes by itself when its first match is played; you can close it earlier.</p>
     <div style="display:flex;gap:8px;flex-wrap:wrap">${stages.filter(s => s.state !== 'upcoming').map(s => s.state === 'open'
       ? '<button class="btn ghost small" data-pclose="' + esc(s.key) + '">Close ' + esc(s.label) + ' predictions now</button>'
@@ -526,6 +531,31 @@ function wirePredictions(el, data, stage) {
   if (on) on.onchange = () => cfg({ on: on.checked ? 1 : 0 }, on.checked ? 'Predictions on' : 'Predictions off');
   const ps = el.querySelector('#predPrizeSave');
   if (ps) ps.onclick = () => cfg({ prize: (el.querySelector('#predPrize') || {}).value || '' }, 'Prize saved');
+  // the prize's picture (decision 111)
+  const pf = /** @type {HTMLInputElement} */ (el.querySelector('#predPrizeFile'));
+  const pp = /** @type {HTMLButtonElement} */ (el.querySelector('#predPrizePic'));
+  if (pf && pp) {
+    pp.onclick = () => pf.click();
+    pf.onchange = () => {
+      const f = pf.files && pf.files[0];
+      pf.value = '';
+      if (!f) return;
+      if (!/^image\/(png|jpeg|gif|webp|bmp)$/.test(f.type || '')) { toast('Pick a picture: png, jpg, gif or webp', true); return; }
+      if (f.size > 5 * 1024 * 1024) { toast('That picture is over 5MB', true); return; }
+      const rd = new FileReader();
+      rd.onload = () => { pp.disabled = true; cfg({ prizeImage: String(rd.result || '') }, 'Picture saved').then(() => { pp.disabled = false; }); };
+      rd.onerror = () => toast('That file could not be read', true);
+      rd.readAsDataURL(f);
+    };
+  }
+  const pd = el.querySelector('#predPrizePicDel');
+  if (pd) pd.onclick = () => { if (confirm('Remove the picture of the prize?')) cfg({ prizeImageRemove: 1 }, 'Picture removed'); };
+  // a tiny picture (a FAF avatar is 40 by 20) is shown bigger, with sharp pixels
+  el.querySelectorAll('.pred-prize-img, .pred-prize-thumb').forEach(i => {
+    const img = /** @type {HTMLImageElement} */ (i);
+    const fit = () => { if (img.naturalHeight && img.naturalHeight <= 48) img.classList.add('pix'); };
+    if (img.complete) fit(); else img.addEventListener('load', fit);
+  });
   el.querySelectorAll('[data-pclose]').forEach(b => b.onclick = () => {
     if (!confirm('Close predictions for this stage now? Nobody can predict or change a prediction after this.')) return;
     cfg({ close: b.dataset.pclose }, 'Predictions closed');
