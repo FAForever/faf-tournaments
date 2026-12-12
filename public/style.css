@@ -2530,3 +2530,5 @@ html.panning, html.panning * { cursor: grabbing !important; -webkit-user-select:
 .cst-x { background: none; border: none; color: inherit; opacity: .6; cursor: pointer; font-size: 14px; line-height: 1; padding: 0 0 0 2px; margin-right: -4px; }
 .cst-x:hover { opacity: 1; color: var(--red); }
 .btn.cst-assign { padding: 2px 9px; font-size: 10px; }
+/* the Discord link without Message Content (decision 109) */
+.dc-note { margin: 8px 0; padding: 8px 10px; border: 1px solid #5865f255; background: #5865f212; border-radius: 4px; color: var(--text); }

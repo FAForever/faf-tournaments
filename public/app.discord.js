@@ -46,7 +46,7 @@ function dchatInner() {
   let h = '<h2>Discord <span class="h2-strong">chat link</span></h2>';
   if (L) {
     h += `<div class="dc-row"><span class="pill dc-on">Linked</span>
-      <span class="dc-say">The global chat is linked with <a href="${esc(L.url)}" target="_blank" rel="noopener">${esc(L.where)}</a> on Discord: messages go both ways.</span>
+      <span class="dc-say">The global chat is linked with <a href="${esc(L.url)}" target="_blank" rel="noopener">${esc(L.where)}</a> on Discord: ${L.mentionOnly ? 'messages go there, and come back when they mention the bot.' : 'messages go both ways.'}</span>
       ${may ? '<button class="btn ghost small" id="dcUnlink"' + (_dcp.busy ? ' disabled' : '') + '>Unlink</button>' : ''}</div>`;
     if (may && L.error) h += '<div class="dc-err small">Last problem: ' + esc(L.error) + '</div>';
     if (may && D && D.status && D.status.state !== 'ready') h += '<div class="dc-err small">' + esc(dchatStatusText(D.status)) + '</div>';
@@ -61,6 +61,9 @@ function dchatInner() {
         <p class="muted small">The bot is in <strong>${esc(D.status.guild || 'the FAF Discord')}</strong>. The list has the channels and threads it may use there, which the Discord admins decide. A thread that is not listed (an archived one) can be pasted as a link: right-click it in Discord, Copy Link.</p>`;
     }
   }
+  // the bot may not read every message (decision 109): only those that mention it come here
+  const viaBot = (L && L.mentionOnly) ? (L.bot || 'the bot') : ((D && D.status && D.status.state === 'ready' && D.status.readsAll === 0) ? (D.status.bot || 'the bot') : '');
+  if (viaBot) h += '<div class="dc-note small">Discord has not allowed the bot to read every message, so from Discord only messages that start with <strong>@' + esc(viaBot) + '</strong> come here (the mention is left out). Everything written here still shows on Discord. Once Discord allows it, restart the site and every message comes through again.</div>';
   h += '<p class="muted small dc-how">Messages show on Discord under the player&#39;s FAF name, and Discord messages show here marked Discord. @name pings a player on Discord when they have entered their Discord name on the site; otherwise it shows as @name without a ping. @everyone never pings on Discord.'
     + (may ? '' : ' Only site admins and tournament directors can link or unlink it.') + '</p>';
   return h;
@@ -139,7 +142,10 @@ function wireDchatAdmin(root) {
 function dchatBarHTML(room) {
   const L = T && T.discordChat;
   if (room !== 'global' || !L) return '';
-  return '<div class="chat-dcbar"><span class="chat-src-dc">Discord</span>Linked with <a href="' + esc(L.url) + '" target="_blank" rel="noopener">' + esc(L.where) + '</a>: what is written here shows there, and the other way around.</div>';
+  return '<div class="chat-dcbar"><span class="chat-src-dc">Discord</span>Linked with <a href="' + esc(L.url) + '" target="_blank" rel="noopener">' + esc(L.where) + '</a>: '
+    + (L.mentionOnly
+      ? 'what is written here shows there. On Discord, start a message with @' + esc(L.bot || 'the bot') + ' to write here.'
+      : 'what is written here shows there, and the other way around.') + '</div>';
 }
 // After the name of a message written on Discord (and its moderation, which mutes by Discord account).
 function dchatMark(m) { return m && m.dc ? '<span class="chat-src-dc" title="Written on Discord">Discord</span>' : ''; }
