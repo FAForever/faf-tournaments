@@ -255,6 +255,11 @@ svg.connectors path { stroke: #2c4258; stroke-width: 2; fill: none; }
 .bcol .mapblock { max-width: 240px; }
 .maprow span:last-child { word-break: break-word; }
 .maprow .mapg { font-family: var(--mono); font-size: 10px; color: var(--amber); letter-spacing: 1px; white-space: nowrap; min-width: 52px; }
+/* a round's pool per match length (decision 112) */
+.maprow.mapbylen { flex-wrap: wrap; }
+.mapbylen-k { font-family: var(--mono); font-size: 10px; color: var(--amber); letter-spacing: 1px; white-space: nowrap; min-width: 88px; text-transform: uppercase; }
+.pr-len { margin: 14px 0 6px; font-family: var(--display); font-size: 13px; letter-spacing: .06em; text-transform: uppercase; color: var(--blue); }
+.veto-nopool { margin: 6px 0 8px; }
 .bmatch { background: var(--panel2); border: 1px solid var(--line-solid); border-radius: 4px; overflow: hidden; transition: border-color .15s, box-shadow .15s; position: relative; z-index: 1; }
 .bmatch.ready { border-color: #ffb44766; }
 .bmatch.preview { opacity: .82; border-style: dashed; }

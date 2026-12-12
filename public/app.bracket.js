@@ -56,6 +56,49 @@ function showPoolPopup(pool) {
   });
 }
 
+// The lengths a round's matches have or will have, the round's own first (decision 112). A Swiss with
+// record cuts and longer deciding matches has both from the first round where a win can qualify
+// someone or a loss knock them out (with 3 wins or 3 losses, round 3). Each length past the first
+// can have a pool of its own, '<round key>@<bo>' (lib/match poolKeysFor); without one it plays the
+// round's pool, which only works for matches as long as that pool is made for.
+function roundLengthsOf(bracket, round, bo) {
+  const out = [];
+  const add = x => { x = parseInt(x, 10) || 0; if (x > 0 && out.indexOf(x) < 0) out.push(x); };
+  add(bracket === 'sw' ? ((T.cfg && T.cfg.bo) || (T.plan && T.plan.bo) || bo || 1) : bo);
+  for (const m of (T.matches || [])) if (m.bracket === bracket && m.round === round) add(m.bo);
+  if (bracket === 'sw') {
+    const cuts = swissCutCfg(T);
+    const first = Math.min(cuts.win || 99, cuts.loss || 99);
+    if (cuts.on && cuts.decidingBo && round >= first) add(cuts.decidingBo);
+  }
+  return out;
+}
+// The pool a round's matches of one length play (decision 112): their own, else the round's, else
+// (a 3rd place match, a decider) the semi-finals' or the last Swiss round's, else the first pool.
+// `own`: whether it is assigned to them or the round rather than taken from elsewhere.
+function poolForLength(bracket, round, len, first) {
+  const pools = T.mapPools || [];
+  const a = T.poolAssign || {};
+  const key = bracket + ':' + round;
+  const keys = (first ? [] : [key + '@' + len]).concat([key]);
+  const fk = bracket === '3p' ? 'wb:' + (round - 1) : bracket === 'dc' ? swissLastRoundKey() : null;
+  if (fk) keys.push(fk + '@' + len, fk);
+  const k = keys.find(x => a[x] && pools.some(p => p.id === a[x]));
+  return { pool: k ? pools.find(p => p.id === a[k]) : (pools[0] || null), own: k === key + '@' + len, round: k === key, from: k || null };
+}
+// The pool a match's map veto comes from, as lib/match poolForMatch picks it.
+function matchPoolT(m) {
+  const pools = T.mapPools || [];
+  if (!pools.length) return null;
+  const a = T.poolAssign || {};
+  const rk = m.bracket === 'dc' ? 'dc:1' : m.bracket + ':' + (m.division ? poolRoundOf(m.bracket, m.round, m.division) : m.round);
+  const keys = ['match:' + m.id, rk + '@' + m.bo, rk];
+  const fk = m.bracket === '3p' ? 'wb:' + (m.round - 1) : m.bracket === 'dc' ? swissLastRoundKey() : null;
+  if (fk) keys.push(fk + '@' + m.bo, fk);
+  const k = keys.find(x => a[x] && pools.some(p => p.id === a[x]));
+  return k ? pools.find(p => p.id === a[k]) : pools[0];
+}
+
 // `bo`: the length the bracket preview shows for this round (decision 72). Before the start there
 // are no matches to read it from, and the preview's own per-round choices are what counts.
 function mapsLine(bracket, round, el, bo) {
@@ -67,6 +110,25 @@ function mapsLine(bracket, round, el, bo) {
   // fixed list, and let the organizer change it right here (works in the preview too).
   if (T.veto && T.veto.enabled) {
     const key = bracket + ':' + round;
+    // matches of more than one length (decision 112): a pool per length
+    const lens = roundLengthsOf(bracket, round, bo);
+    if (lens.length > 1 && (T.mapPools || []).length) {
+      const div = document.createElement('div');
+      div.className = 'mapblock';
+      div.innerHTML = '<div class="mapblock-head"><span>MAP POOLS</span>' + (admin ? '<a href="#">change</a>' : '') + '</div>'
+        + lens.map((len, i) => {
+          const r = poolForLength(bracket, round, len, i === 0);
+          if (!r.pool) return '';
+          const fits = (r.pool.bo || 1) === len;
+          const note = r.own || r.round ? '' : (i > 0 ? '' : ' <span class="muted" title="No pool is assigned to this round, so the first pool is being used. Click change to pin one.">(default)</span>');
+          return '<div class="maprow mapbylen"><span class="mapbylen-k">Bo' + len + ' matches</span> <span>' + esc(r.pool.name) + note + '</span>'
+            + (fits ? '' : (admin ? ' <span class="warn small">not Bo' + len + ': these get no map veto</span>' : '')) + '</div>';
+        }).join('');
+      const a = div.querySelector('a');
+      if (a) a.onclick = e => { e.preventDefault(); pickPoolForRound(bracket, round, lens); };
+      el.appendChild(div);
+      return;
+    }
     const assigned = (T.poolAssign || {})[key];
     const pools = T.mapPools || [];
     const pool = assigned ? pools.find(p => p.id === assigned) : null;
@@ -118,10 +180,12 @@ function mapsLine(bracket, round, el, bo) {
   el.appendChild(div);
 }
 
-// Pick which pool a round uses (the round-first counterpart to assignPool).
-function pickPoolForRound(bracket, round) {
+// Pick which pool a round uses (the round-first counterpart to assignPool). `lens`: the lengths its
+// matches have; with more than one, a pool for each (decision 112).
+function pickPoolForRound(bracket, round, lens) {
   const key = bracket + ':' + round;
   const pools = T.mapPools || [];
+  if (lens && lens.length > 1 && pools.length) return pickPoolsByLength(bracket, round, lens);
   const cur = (T.poolAssign || {})[key] || '';
   if (!pools.length) {
     modal(`<h3>${esc(roundKeyLabel(bracket, round))}</h3>
@@ -786,8 +850,9 @@ function drawMaps(el) {
         for (const key of Object.keys(T.poolAssign || {})) {
           if (T.poolAssign[key] === pool.id) {
             const [bk, rd] = key.split(':');
+            const len = /@(\d+)$/.exec(key);
             if (bk === 'match') assignedTo.push('a specific match');
-            else assignedTo.push(roundKeyLabel(bk, rd));
+            else assignedTo.push(roundKeyLabel(bk, parseInt(rd, 10)) + (len ? ', Bo' + len[1] + ' matches' : ''));
           }
         }
         poolsHtml += `<div class="pool-card">
@@ -1176,6 +1241,47 @@ function editPool(existing) {
   });
 }
 
+// A round with matches of more than one length (decision 112): a pool for each. The round's own
+// length takes the round's pool (key 'sw:3'), the others their own ('sw:3@3'), or the round's.
+function pickPoolsByLength(bracket, round, lens) {
+  const key = bracket + ':' + round;
+  const pools = T.mapPools || [];
+  const a = T.poolAssign || {};
+  const keyOf = i => i === 0 ? key : key + '@' + lens[i];
+  const section = (len, i) => {
+    const cur = a[keyOf(i)] || '';
+    const none = i === 0
+      ? 'Default <span class="muted small">(the first pool: ' + esc(pools[0].name) + ')</span>'
+      : 'The same as the Bo' + lens[0] + ' matches';
+    const rows = ['<button type="button" class="pick-row' + (cur ? '' : ' on') + '" data-pid=""><span class="pr-name">' + none + '</span><span class="pr-tick"></span></button>']
+      .concat(pools.map(p => '<button type="button" class="pick-row' + (cur === p.id ? ' on' : '') + '" data-pid="' + esc(p.id) + '"><span class="pr-name">' + esc(p.name) + '</span>'
+        + '<span class="muted small">Bo' + (p.bo || 1) + ' &middot; ' + (p.mapIds || []).length + ' maps</span>'
+        + ((p.bo || 1) !== len ? '<span class="warn small">not Bo' + len + '</span>' : '') + '<span class="pr-tick"></span></button>'));
+    return '<h4 class="pr-len">Bo' + len + ' matches' + (i > 0 && bracket === 'sw' ? ' <span class="muted small">(a win qualifies or a loss eliminates)</span>' : '') + '</h4>'
+      + '<div class="pick-rows" data-len="' + i + '">' + rows.join('') + '</div>';
+  };
+  modal(`<h3>Map pools for ${esc(roundKeyLabel(bracket, round))}</h3>
+    <p class="muted small">This round has Bo${lens.join(' and Bo')} matches. A map veto needs a pool made for the match's length, so give each length its pool.</p>
+    ${lens.map(section).join('')}
+    <div class="actions"><button class="btn ghost" id="prCancel">Cancel</button><button class="btn primary" id="prSave">Save</button></div>`, root => {
+    root.querySelectorAll('.pick-rows').forEach(list => list.querySelectorAll('.pick-row').forEach(btn => btn.onclick = () => {
+      list.querySelectorAll('.pick-row').forEach(b => b.classList.remove('on'));
+      btn.classList.add('on');
+    }));
+    root.querySelector('#prCancel').onclick = closeModal;
+    root.querySelector('#prSave').onclick = async () => {
+      try {
+        for (let i = 0; i < lens.length; i++) {
+          const on = root.querySelector('.pick-rows[data-len="' + i + '"] .pick-row.on');
+          const sel = on ? on.dataset.pid : '';
+          if (sel !== (a[keyOf(i)] || '')) await api('/api/t/' + T.id + '/pool_assign', { key: keyOf(i), poolId: sel, admin: adminToken() });
+        }
+        closeModal(); toast('Pools assigned'); await refresh();
+      } catch (e) { toast(e.message, true); }
+    };
+  });
+}
+
 // Assign a pool to rounds. Works before the bracket is generated by projecting the rounds
 // from the expected team count, so organizers can prep everything during signups.
 function assignPool(pool) {
@@ -1192,17 +1298,26 @@ function assignPool(pool) {
     });
     return;
   }
-  const rows = roundKeys.map(k => {
+  // a round with matches of more than one length has a row for each (decision 112): the round's
+  // own length is the round's key, the others '<key>@<bo>'
+  const rowKeys = [];
+  for (const k of roundKeys) {
     const [bk, rd] = k.split(':');
+    const lens = roundLengthsOf(bk, parseInt(rd, 10));
+    if (lens.length > 1) lens.forEach((len, i) => rowKeys.push({ k: i === 0 ? k : k + '@' + len, bk, rd, len, by: true }));
+    else rowKeys.push({ k, bk, rd, len: 0, by: false });
+  }
+  const rows = rowKeys.map(({ k, bk, rd, len, by }) => {
     const assignedHere = T.poolAssign[k] === pool.id;
     const assignedOther = T.poolAssign[k] && T.poolAssign[k] !== pool.id;
     const otherName = assignedOther ? ((T.mapPools.find(p => p.id === T.poolAssign[k]) || {}).name || '') : '';
     // the pool is built for one series length; flag rounds that don't match
     const rbos = {};
-    for (const mm of (T.matches || [])) if (mm.bracket === bk && mm.round === parseInt(rd, 10)) rbos[mm.bo] = 1;
+    if (by) rbos[len] = 1;
+    else for (const mm of (T.matches || [])) if (mm.bracket === bk && mm.round === parseInt(rd, 10)) rbos[mm.bo] = 1;
     const boList = Object.keys(rbos).map(x => parseInt(x, 10));
     const mismatch = boList.length && boList.indexOf(pool.bo || 1) < 0;
-    return `<button type="button" class="pick-row${assignedHere ? ' on' : ''}" data-rkey="${k}"><span class="pr-name">${esc(roundKeyLabel(bk, rd))}</span>${boList.length ? '<span class="muted small">Bo' + boList.join('/') + '</span>' : ''}${mismatch ? '<span class="warn small">pool is Bo' + (pool.bo || 1) + '</span>' : ''}${assignedOther ? '<span class="muted small">(currently: ' + esc(otherName) + ')</span>' : ''}<span class="pr-tick"></span></button>`;
+    return `<button type="button" class="pick-row${assignedHere ? ' on' : ''}" data-rkey="${k}"><span class="pr-name">${esc(roundKeyLabel(bk, rd) + (by ? ', Bo' + len + ' matches' : ''))}</span>${boList.length ? '<span class="muted small">Bo' + boList.join('/') + '</span>' : ''}${mismatch ? '<span class="warn small">pool is Bo' + (pool.bo || 1) + '</span>' : ''}${assignedOther ? '<span class="muted small">(currently: ' + esc(otherName) + ')</span>' : ''}<span class="pr-tick"></span></button>`;
   }).join('');
   modal(`<h3>Assign "${esc(pool.name)}" to rounds</h3>
     <p class="muted small">Tick the rounds that use this pool. Unticking clears it (that round falls back to the default pool).</p>
@@ -1216,7 +1331,7 @@ function assignPool(pool) {
       const checked = {};
       root.querySelectorAll('.pick-row.on').forEach(b => { checked[b.dataset.rkey] = 1; });
       try {
-        for (const k of roundKeys) {
+        for (const { k } of rowKeys) {
           const want = !!checked[k];
           const isThis = T.poolAssign[k] === pool.id;
           if (want && !isThis) await api('/api/t/' + T.id + '/pool_assign', { key: k, poolId: pool.id, admin: adminToken() });
@@ -1512,6 +1627,15 @@ function factionOnlyHTML(m) {
   for (let g = 1; g <= n; g++) rows.push({ game: g });
   let h = '<div class="vetobox' + (factionAllDone(m) ? ' done' : '') + '">';
   h += '<div class="veto-head">Factions <span class="muted small">- no map veto for this match, so games are listed by number</span></div>';
+  // why, for those who can change it: its round's pool is made for another length (decision 112)
+  if (viewerCanMaps() && T.veto && T.veto.enabled && m.status !== 'done') {
+    const pool = matchPoolT(m);
+    if (pool && (pool.bo || 1) !== (m.bo || 1)) {
+      h += '<div class="warn small veto-nopool">This match is Bo' + (m.bo || 1) + ', and the pool it plays, ' + esc(pool.name) + ', is Bo' + (pool.bo || 1)
+        + '. Give the round\u2019s Bo' + (m.bo || 1) + ' matches a Bo' + (m.bo || 1) + ' pool on the ' + (T.bracketType === 'swiss' ? 'Rounds' : 'Bracket')
+        + ' tab (the round\u2019s map pools, change), and this match gets its map veto.</div>';
+    }
+  }
   h += vetoGamesTableHTML(m, rows);
   h += '</div>';
   return h;

@@ -19,7 +19,7 @@ const {
 const { BO_OK, seedOrder, nextPow2, log2i, seededSlots, cleanBoList } = require('./lib/bracket');
 // Match core + veto engine (one cohesive unit) live in lib/match.js.
 const {
-  poolById, poolForMatch, poolRoundKey, poolMapIds, cleanSequence, cleanVeto, abRating, decideTeamA,
+  poolById, poolForMatch, poolKeysFor, poolRoundKey, poolMapIds, cleanSequence, cleanVeto, abRating, decideTeamA,
   initVeto, vetoCurrentStep, vetoAdvance, initMatchVetoes,
   FACTIONS, factionVetoOn, initFactionVeto, newFactionGame, factionSideKey, factionGameOpen, factionGameWait, factionNextStep, factionResolve, factionViewFor,
   newMatch, routeVal, setSlot, evaluate, finalizeMatch, undoMatch, backfillMatchLinks,
@@ -3437,6 +3437,14 @@ function dcSweepAll() {
   // webhooks sealed with an old bot token: the bot asks Discord for them again when it needs them
   if (DC_KEY) for (const k of Object.keys(db.discordHooks || {})) if (!dcOpenJSON(db.discordHooks[k].x)) { delete db.discordHooks[k]; changed = true; }
   if (changed) saveDB();
+}
+
+// A pool assignment key as the log says it: 'sw:3' "sw round 3", 'sw:3@3' "sw round 3 (its Bo3
+// matches)" (decision 112), 'match:<id>' "match <id>".
+function poolKeyText(key) {
+  const k = /^(.*)@(\d+)$/.exec(String(key || ''));
+  const base = (k ? k[1] : String(key || '')).replace(':', ' round ').replace('match round ', 'match ');
+  return k ? base + ' (its Bo' + k[2] + ' matches)' : base;
 }
 
 function teamOfCaptainToken(t, token) {
@@ -9311,7 +9319,7 @@ async function handleAPI(req, res, url) {
       // their assignment so it is traceable in the log rather than a silent surprise.
       const orphaned = [];
       for (const key of Object.keys(t.poolAssign || {})) {
-        if (t.poolAssign[key] === b.id) { orphaned.push(key.replace(':', ' round ')); delete t.poolAssign[key]; }
+        if (t.poolAssign[key] === b.id) { orphaned.push(poolKeyText(key)); delete t.poolAssign[key]; }
       }
       if (orphaned.length) tlog(t, req, b.admin, 'that pool was assigned to ' + orphaned.join(', ') + ' \u2014 those rounds now fall back to the first pool');
       saveDB();
@@ -9326,10 +9334,10 @@ async function handleAPI(req, res, url) {
       if (b.poolId) {
         if (!poolById(t, b.poolId)) return bad(res, 'Pool not found');
         t.poolAssign[key] = b.poolId;
-        tlog(t, req, b.admin, 'assigned pool "' + poolById(t, b.poolId).name + '" to ' + key.replace(':', ' round ').replace('match round ', 'match '));
+        tlog(t, req, b.admin, 'assigned pool "' + poolById(t, b.poolId).name + '" to ' + poolKeyText(key));
       } else {
         delete t.poolAssign[key];
-        tlog(t, req, b.admin, 'cleared the pool assignment of ' + key.replace(':', ' round ').replace('match round ', 'match '));
+        tlog(t, req, b.admin, 'cleared the pool assignment of ' + poolKeyText(key));
       }
       // Re-run veto init for matches affected by this assignment. A match that already exists but
       // had no runnable veto (e.g. its old pool's Bo didn't match) can now get one. Matches whose
@@ -9338,13 +9346,14 @@ async function handleAPI(req, res, url) {
         for (const m of t.matches) {
           if (m.bracket === 'ffa' || m.status === 'done') continue;
           if (!m.team1 || !m.team2 || m.team1 === 'BYE' || m.team2 === 'BYE') continue;
-          const mk = 'match:' + m.id, rk = poolRoundKey(t, m);
-          // a 3rd place match with no pool of its own plays the semi-finals' one, a decider for a
-          // Swiss final the last round's (poolForMatch)
-          const fk = m.bracket === '3p' ? 'wb:' + (m.round - 1) : m.bracket === 'dc' ? 'sw:' + ((t.cfg && t.cfg.rounds) || 0) : null;
-          if (key !== mk && key !== rk && key !== fk) continue;  // not affected by this key
-          if (key === rk && t.poolAssign['match:' + m.id]) continue;  // a per-match override wins
-          if (key === fk && (t.poolAssign[mk] || t.poolAssign[rk])) continue;
+          // the keys that can decide its pool, the most specific first (a pool for this match, for
+          // the round's matches this long (decision 112), for the round; a 3rd place match the
+          // semi-finals', a decider for a Swiss final the last round's): this one affects it
+          // unless one above it is assigned
+          const keys = poolKeysFor(t, m);
+          const at = keys.indexOf(key);
+          if (at < 0) continue;  // not affected by this key
+          if (keys.slice(0, at).some(k => t.poolAssign[k])) continue;
           if (m.veto && m.veto.stepIndex > 0) continue;         // veto already in progress
           m.veto = null;
           initMatchVetoes(t, m);
