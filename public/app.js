@@ -1595,9 +1595,14 @@ function swissRematchRound(m, t) {
 // How equal Swiss records are ordered, in words. One sentence, used wherever it is explained.
 function swissTiebreakText(mode) {
   return mode === 'beaten'
-    ? 'Equal records are ordered by the sum of the Swiss scores (wins) of the opponents each player beat, then at random.'
+    ? (beatenNetT()
+      ? 'Equal records are ordered by the opponents each player beat: each counts its wins minus its losses (a 3-1 counts 2, a 3-2 counts 1, a 2-3 counts -1), added up. Then at random.'
+      : 'Equal records are ordered by the sum of the Swiss scores (wins) of the opponents each player beat, then at random.')
     : 'Equal records are ordered by game difference.';
 }
+// The 'beaten' tiebreak counts an opponent's wins minus its losses (decision 113), except in a
+// tournament finished before that, which counts wins.
+function beatenNetT(t) { const tt = t || T; return !tt || tt.beatenBy !== 'wins'; }
 
 // Each team's W-L as it stood going INTO `round` - i.e. the score group a pairing came out of.
 // Mirrors recordsBefore in lib/swiss.js. It has to be the historical record, not the current

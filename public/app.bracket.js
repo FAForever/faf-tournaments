@@ -3068,7 +3068,9 @@ function drawPickPhase(el) {
     // "from the 3-2s": the records of the players they may pick from, when the pool is narrowed
     const poolRecs = seededRest ? (p.pool || []).map(recOf).filter((v, i, a) => v && a.indexOf(v) === i) : [];
     const from = poolRecs.length ? ' from the ' + poolRecs.join(' / ') + 's' : '';
-    const seedsLine = (T.tiebreak === 'beaten' && p.forWhat === 'stage2') ? ' Seeds come from the Swiss record, then the sum of the scores of the opponents each player beat.' : '';
+    const seedsLine = (T.tiebreak === 'beaten' && p.forWhat === 'stage2') ? (beatenNetT()
+      ? ' Seeds come from the Swiss record, then the opponents each player beat, each counted as its wins minus its losses (a 3-1 counts 2, a 3-2 counts 1).'
+      : ' Seeds come from the Swiss record, then the sum of the scores of the opponents each player beat.') : '';
     const who = unbeaten
       ? (n === 1 ? 'The one player who went through unbeaten chooses who they play' + from + '.'
         : 'The ' + n + ' players who went through unbeaten each choose who they play' + from + ', in seed order.')
@@ -3258,7 +3260,7 @@ function playoffSetupPanelHTML() {
     <select id="po_pick">${opt('off')}${nopick ? '' : opt('half') + opt('unbeaten') + opt('bottom')}</select>
     <div id="po_help" class="muted small" style="margin:6px 0 0"></div>
     <label>Order within the same record</label>
-    <select id="po_tb"><option value="gd"${T.tiebreak !== 'beaten' ? ' selected' : ''}>Game difference</option><option value="beaten"${T.tiebreak === 'beaten' ? ' selected' : ''}>Sum of the scores of the opponents beaten, then random</option></select>
+    <select id="po_tb"><option value="gd"${T.tiebreak !== 'beaten' ? ' selected' : ''}>Game difference</option><option value="beaten"${T.tiebreak === 'beaten' ? ' selected' : ''}>The opponents beaten (their wins minus losses), then random</option></select>
     <div class="muted small" style="margin:6px 0 0">${P.divs ? 'Decides who goes through in every division and the playoff seeds' + (split ? ', and so who starts in which bracket.' : '.') : split ? 'Decides who goes through and the playoff seeds, and so who starts in which bracket.' : 'Decides who goes through, the playoff seeds and so who picks and in what order.'}</div>
     <div id="po_minsRow" class="row" style="gap:10px;align-items:flex-end;margin-top:8px">
       <div style="width:170px"><div class="muted small">Time limit per pick</div><input type="number" id="po_mins" min="0" max="1440" value="${T.pickMinutes || 0}"></div>
@@ -3325,7 +3327,7 @@ function wirePlayoffSetup() {
       else if (tb.disabled) { tb.disabled = false; if (tb.dataset.was) tb.value = tb.dataset.was; }
     }
     let h = v === 'bottom'
-      ? 'Everyone who went through the Swiss without a loss chooses their opponent from the ' + playoffBottomLabel(T) + 's, in seed order. The players left over are then paired by seed, the best remaining seed against the lowest. Seeds follow the standings, then the sum of the scores of the opponents each player beat.'
+      ? 'Everyone who went through the Swiss without a loss chooses their opponent from the ' + playoffBottomLabel(T) + 's, in seed order. The players left over are then paired by seed, the best remaining seed against the lowest. Seeds follow the standings, then the opponents each player beat, each counted as its wins minus its losses.'
       : v === 'unbeaten'
       ? 'Everyone who went through the Swiss without a loss chooses their opponent from the rest of the qualifiers, in seed order. The players left over are then drawn against each other at random, a different record against each other where possible' + example + '.'
       : v === 'half'

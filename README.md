@@ -88,8 +88,14 @@ Zero runtime dependencies: plain Node.js (built-in `http` only), JSON file stora
 - **The tiebreak between equal records is a per-tournament choice**: game difference (the default,
   and what every existing tournament keeps), or the **sum of the Swiss scores of the opponents a
   player beat, then random** - the Invitational's rule ("highest sum of total score of the
-  opponents you beat - if its equal then just random order"). A player's number is the current
-  wins of everyone they beat; a bye beats nobody. The coin flip is seeded from the tournament's
+  opponents you beat - if its equal then just random order"). A player's number adds up everyone
+  they beat, each counted as its current **wins minus its losses** (decision 113, for Legend of the
+  Stars: "grimplex beat a 3-1, 3-1 and 2-3 and callasoiled a 3-2,3-1 and 2-3 ... so grimplex beat the
+  "better" opponents": a 3-1 counts 2, a 3-2 1, a 2-3 -1, so Grimplex has 3 and callasoiled 2, where
+  counting wins alone gave both 8 and left it to the coin flip); a bye beats nobody. A tournament
+  finished before decision 113 keeps counting wins alone (`beatenBy` absent; every other tournament
+  has `beatenBy: 'net'`, set when it is created or, for those not finished, when the server loads),
+  so its table stays as it was. A redo of the playoffs reseeds a running one by the new count. The coin flip is seeded from the tournament's
   draw seed, so it cannot be predicted and always comes out the same. With a playoff stage it
   decides who goes through, the playoff seeds, and so who picks and in what order: with "the top
   half pick", the two 3-0s pick first and then the two best 3-1s by this number. Set it on the
@@ -304,7 +310,7 @@ Zero runtime dependencies: plain Node.js (built-in `http` only), JSON file stora
   3-0s choose among the 3-2s. Nobody else picks: everyone left is **paired by seed**, the best
   remaining seed against the lowest (with 3-0s taking two 3-2s that is seed 3 against the last 3-2,
   and 4 against 5 - where the standard bracket puts them anyway). Seeds follow the standings, then
-  the sum of the scores of the opponents each player beat; choosing this option sets that tiebreak.
+  the opponents each player beat, each counted as its wins minus its losses; choosing this option sets that tiebreak.
   A lapsed clock gives the standard matchup (1 v 8), which is a 3-2.
 - **It stays open while the Swiss is played.** The Format panel locks when the stage starts, so the
   **Playoffs** panel on the Admin tab takes over: who picks (nobody, the top half, or the unbeaten)
