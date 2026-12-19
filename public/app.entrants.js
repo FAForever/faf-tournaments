@@ -606,7 +606,13 @@ function replacePlayer(outP) {
   const opts = pool.slice().sort((a, b) => (b.rating || 0) - (a.rating || 0))
     .map(p => `<option value="${p.id}">${esc(p.name)}${p.rating != null ? ' (' + p.rating + ')' : ''}${p.late ? ' \u2014 late signup' : ''}</option>`).join('');
   const manualBoard = !T.ratingType || T.ratingType === 'none';
+  // in the playoffs of a Swiss, someone knocked out of the Swiss can take the place instead (decision 114)
+  const poSub = T.teamSize === 1 && T.status === 'running' && T.bracketType === 'swiss' && outP.teamId
+    && !((T.teams.find(x => x.id === outP.teamId) || {}).eliminated) && !!playoffOpenMatchT(outP.teamId);
   modal(`<h3>Replace ${esc(outP.name)}</h3>
+    ${poSub ? `<div class="rp-po"><p class="small" style="margin:0 0 6px">${esc(outP.name)} is in the playoffs. Someone knocked out of the Swiss can take the place there, keeping their own Swiss record.</p>
+      <button class="btn primary small" id="rpPo">Replace with someone knocked out of the Swiss</button></div>
+      <div class="muted small" style="margin:14px 0 2px">\u2026or take over ${esc(outP.name)}'s spot with someone who is not playing:</div>` : ''}
     <p class="muted small">The replacement takes over ${esc(outP.name)}'s exact spot \u2014 team, seed and every result so far stay with the slot.</p>
     ${pool.length ? `<label>From the standby list</label>
       <div style="display:flex;gap:8px;align-items:center">
@@ -623,6 +629,8 @@ function replacePlayer(outP) {
     <div id="rpFound" style="margin-top:10px"></div>
     <div class="actions"><button class="btn ghost" id="rpCancel">Cancel</button></div>`, root => {
     root.querySelector('#rpCancel').onclick = closeModal;
+    const po = root.querySelector('#rpPo');
+    if (po) po.onclick = () => { closeModal(); openPlayoffReplace(outP.teamId); };
     const done = async (res) => {
       closeModal();
       toast('Replaced ' + ((res && res.from) || outP.name) + ' with ' + ((res && res.name) || 'the new player'));
@@ -2011,17 +2019,21 @@ function drawTeams(el, opts) {
       const canRename = admin || !!(T.viewer && T.viewer.teamId === team.id && T.teamSize > 1 && !team.captainRenamed);
       // taking a team out of a running Swiss (decision 94): the organizer, while its Swiss is on
       const canWithdraw = admin && T.status === 'running' && T.bracketType === 'swiss' && T.competition === 'team' && !team.withdrawn && swissOnFor(team);
-      card.innerHTML = `<h3><span>${esc(team.name)}${team.withdrawn ? ' <span class="tc-out" title="' + esc('Withdrawn from the Swiss after round ' + (team.withdrawn.round || 0)) + '">WITHDRAWN</span>' : ''}</span><span class="seedtag">SEED ${shownSeed(team)}</span>${canRename ? '<button class="btn ghost small" data-rename="' + team.id + '" style="margin-left:6px">Rename</button>' : ''}</h3>
+      // replacing it in the playoffs by someone knocked out of the Swiss (decision 114)
+      const canSubIn = admin && T.status === 'running' && T.bracketType === 'swiss' && !team.eliminated && !!playoffOpenMatchT(team.id);
+      card.innerHTML = `<h3><span>${esc(team.name)}${team.withdrawn ? ' <span class="tc-out" title="' + esc('Withdrawn from the Swiss after round ' + (team.withdrawn.round || 0)) + '">WITHDRAWN</span>' : ''}${team.playoffReplacedBy ? ' <span class="tc-out" title="' + esc('Replaced in the playoffs by ' + teamName(team.playoffReplacedBy)) + '">REPLACED</span>' : ''}</span><span class="seedtag">SEED ${shownSeed(team)}</span>${canRename ? '<button class="btn ghost small" data-rename="' + team.id + '" style="margin-left:6px">Rename</button>' : ''}</h3>
         <ul>${team.playerIds.map(pid => {
           const r = ratingOf(pid);
           return `<li style="display:flex;justify-content:space-between;gap:8px"><span>${esc(playerName(pid))}${pid === team.captainId && T.teamSize > 1 ? '<span class="captag">CAPTAIN</span>' : ''}</span>${anyRatings ? '<span class="mono muted">' + (r != null ? r : '\u2014') + '</span>' : ''}</li>`;
         }).join('')}${
           Array(openSlots).fill('<li class="openslot">\u2014 open \u2014</li>').join('')}</ul>${
         anyRatings ? '<div class="teamtotal"><span>TOTAL</span><span class="mono' + (T.maxTeamRating != null && total > T.maxTeamRating ? ' warn' : '') + '">' + total + (T.maxTeamRating != null ? ' / ' + T.maxTeamRating : '') + '</span></div>' : ''}${
-        canWithdraw ? '<div class="tc-actions"><button class="btn ghost small tc-withdraw" data-withdraw="' + team.id + '" title="It plays no more rounds of the Swiss">Withdraw</button></div>' : ''}`;
+        canWithdraw ? '<div class="tc-actions"><button class="btn ghost small tc-withdraw" data-withdraw="' + team.id + '" title="It plays no more rounds of the Swiss">Withdraw</button></div>' : ''}${
+        canSubIn ? '<div class="tc-actions"><button class="btn ghost small tc-subin" data-subin="' + team.id + '" title="Someone knocked out of the Swiss takes this place in the playoffs">Replace in the playoffs</button></div>' : ''}`;
       tg.appendChild(card);
     }
     tg.querySelectorAll('[data-withdraw]').forEach(b => b.onclick = () => openWithdraw(b.dataset.withdraw));
+    tg.querySelectorAll('[data-subin]').forEach(b => b.onclick = () => openPlayoffReplace(b.dataset.subin));
     tg.querySelectorAll('[data-rename]').forEach(b => b.onclick = async () => {
       const tm = T.teams.find(x => x.id === b.dataset.rename);
       const name = prompt('New team name:', tm ? tm.name : '');
@@ -2091,6 +2103,59 @@ function openWithdraw(teamId) {
       go.disabled = true;
       try { await api('/api/t/' + T.id + '/swiss_withdraw', { teamId: tm.id, admin: adminToken() }); closeModal(); toast(tm.name + ' withdrawn'); await refresh(); }
       catch (e) { go.disabled = false; toast(e.message, true); }
+    };
+  });
+}
+
+// ---- replacing someone in the playoffs of a Swiss (decision 114) ----
+const PLAYOFF_BRACKETS = { wb: 1, lb: 1, gf: 1, '3p': 1 };
+// The playoff match a team still has to play, or null.
+function playoffOpenMatchT(teamId) {
+  return (T.matches || []).find(m => PLAYOFF_BRACKETS[m.bracket] && m.status !== 'done' && m.status !== 'bye'
+    && (m.team1 === teamId || m.team2 === teamId)) || null;
+}
+// Who can come in for `out`: its division's teams that never played in the playoffs (knocked out
+// of the Swiss), or were replaced in them, in the order of the Swiss table.
+function playoffBenchT(out) {
+  const played = {};
+  for (const m of (T.matches || [])) if (PLAYOFF_BRACKETS[m.bracket]) { if (m.team1) played[m.team1] = 1; if (m.team2) played[m.team2] = 1; }
+  const order = Array.isArray(T.swissOrder) ? T.swissOrder : [];
+  const pos = id => { const i = order.indexOf(id); return i < 0 ? 1e9 : i; };
+  return (T.teams || []).filter(x => x.id !== out.id && (x.division || 0) === (out.division || 0) && (!played[x.id] || x.playoffReplacedBy))
+    .sort((a, b) => pos(a.id) - pos(b.id) || (a.seed || 0) - (b.seed || 0));
+}
+function openPlayoffReplace(teamId) {
+  const out = T.teams.find(x => x.id === teamId);
+  const m = out ? playoffOpenMatchT(out.id) : null;
+  if (!out || !m) return;
+  const rec = {};
+  for (const r of swissTable(T)) rec[r.id] = r;
+  const bench = playoffBenchT(out);
+  const opp = m.team1 === out.id ? m.team2 : m.team1;
+  const started = m.status === 'live' || (Array.isArray(m.games) && m.games.length > 0) || !!m.pendingReport;
+  const opts = bench.map(x => '<option value="' + esc(x.id) + '">' + esc(x.name)
+    + (x.playoffReplacedBy ? ' (replaced in the playoffs)' : rec[x.id] ? ' (' + rec[x.id].w + '-' + rec[x.id].l + ' in the Swiss)' : '') + '</option>').join('');
+  modal(`<h3>Replace ${esc(out.name)} in the playoffs</h3>
+    <p class="muted small">Someone knocked out of the Swiss takes ${esc(out.name)}'s place: the playoff seed and the next match${opp ? ', against <strong>' + esc(teamName(opp)) + '</strong>' : ''}. Both keep their own Swiss record. ${esc(out.name)} leaves the playoffs, and the map and faction vetoes of that match start again.</p>
+    ${started ? '<p class="warn small">That match has started. Enter its result first, then replace them for the next one.</p>' : ''}
+    ${bench.length ? `<label>Who comes in</label>
+      <div style="display:flex;gap:8px;align-items:center"><select id="prpSel" style="flex:1">${opts}</select>
+        <button class="btn primary" id="prpGo"${started ? ' disabled' : ''}>Put them in</button></div>`
+      : '<p class="muted small">Nobody is left to bring in.</p>'}
+    <p class="muted small" style="margin-top:10px">Redoing the playoffs builds them again from the Swiss table, which undoes this.</p>
+    <div class="actions"><button class="btn ghost" id="prpCancel">Cancel</button></div>`, root => {
+    root.querySelector('#prpCancel').onclick = closeModal;
+    const go = /** @type {HTMLButtonElement} */ (root.querySelector('#prpGo'));
+    if (go) go.onclick = async () => {
+      const sel = /** @type {HTMLSelectElement} */ (root.querySelector('#prpSel'));
+      const inTeam = T.teams.find(x => x.id === sel.value);
+      go.disabled = true;
+      try {
+        await api('/api/t/' + T.id + '/playoff_replace', { teamId: out.id, replacementId: sel.value, admin: adminToken() });
+        closeModal();
+        toast((inTeam ? inTeam.name : 'The replacement') + ' takes ' + out.name + '\u2019s place in the playoffs');
+        await refresh();
+      } catch (e) { go.disabled = false; toast(e.message, true); }
     };
   });
 }

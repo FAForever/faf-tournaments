@@ -2704,6 +2704,7 @@ const SA_ACTION_LABEL = {
   caster_removed: 'Removed a caster',
   team_renamed: 'Renamed a team',
   team_withdrawn: 'Withdrew a team',
+  playoff_replaced: 'Replaced a player in the playoffs',
   news_posted: 'Posted news',
   news_deleted: 'Deleted news',
   finish_early: 'Stopped the tournament early',

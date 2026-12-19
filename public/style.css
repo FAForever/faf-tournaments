@@ -260,6 +260,8 @@ svg.connectors path { stroke: #2c4258; stroke-width: 2; fill: none; }
 .mapbylen-k { font-family: var(--mono); font-size: 10px; color: var(--amber); letter-spacing: 1px; white-space: nowrap; min-width: 88px; text-transform: uppercase; }
 .pr-len { margin: 14px 0 6px; font-family: var(--display); font-size: 13px; letter-spacing: .06em; text-transform: uppercase; color: var(--blue); }
 .veto-nopool { margin: 6px 0 8px; }
+/* replacing someone in the playoffs (decision 114) */
+.rp-po { margin: 4px 0 6px; padding: 10px 12px; border: 1px solid var(--line-solid); border-radius: var(--radius); background: #ffffff05; }
 .bmatch { background: var(--panel2); border: 1px solid var(--line-solid); border-radius: 4px; overflow: hidden; transition: border-color .15s, box-shadow .15s; position: relative; z-index: 1; }
 .bmatch.ready { border-color: #ffb44766; }
 .bmatch.preview { opacity: .82; border-style: dashed; }
