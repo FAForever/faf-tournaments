@@ -262,6 +262,20 @@ svg.connectors path { stroke: #2c4258; stroke-width: 2; fill: none; }
 .veto-nopool { margin: 6px 0 8px; }
 /* replacing someone in the playoffs (decision 114) */
 .rp-po { margin: 4px 0 6px; padding: 10px 12px; border: 1px solid var(--line-solid); border-radius: var(--radius); background: #ffffff05; }
+/* Team A / Team B by a roll (decision 116) */
+.veto-roll { margin-top: 8px; display: grid; gap: 10px; }
+.vr-head { font-size: 13px; }
+.vr-sides { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 8px; }
+.vr-side { border: 1px solid var(--line-solid); border-radius: var(--radius); padding: 8px 10px; background: #ffffff05; }
+.vr-sidehead { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.vr-steps { display: flex; flex-wrap: wrap; gap: 6px; }
+.vr-step { display: inline-flex; align-items: center; gap: 4px; }
+.vr-dec { margin-top: -4px; }
+.vr-rolls { display: flex; flex-wrap: wrap; gap: 8px 18px; }
+.vr-roll { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border: 1px solid var(--line-solid); border-radius: var(--radius); }
+.vr-roll.won { border-color: var(--amber); }
+.vr-n { font-family: var(--mono); font-size: 18px; color: var(--text); }
+.vr-win { font-size: 13px; }
 .bmatch { background: var(--panel2); border: 1px solid var(--line-solid); border-radius: 4px; overflow: hidden; transition: border-color .15s, box-shadow .15s; position: relative; z-index: 1; }
 .bmatch.ready { border-color: #ffb44766; }
 .bmatch.preview { opacity: .82; border-style: dashed; }

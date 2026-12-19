@@ -1266,6 +1266,7 @@ async function drawAdmin(el) {
           <option value="lowerB"${v.abMode === 'lowerB' ? ' selected' : ''}>Lower rated is Team B (higher rated acts first)</option>
           <option value="random"${v.abMode === 'random' ? ' selected' : ''}>Random per match</option>
           <option value="manual"${v.abMode === 'manual' ? ' selected' : ''}>I set it myself for every match</option>
+          <option value="roll"${v.abMode === 'roll' ? ' selected' : ''}>The players roll; the winner chooses A or B</option>
         </select>
         <div class="muted small" style="margin-top:6px" id="vtAbNote"></div>
         ${(T.mapDb || []).some(m => m.secret) ? `<label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin-top:14px"><input type="checkbox" id="vtRevealBans" style="width:auto"${v.revealBans ? ' checked' : ''}> Reveal a secret map when it is <strong>banned</strong></label>
@@ -1870,7 +1871,8 @@ async function drawAdmin(el) {
         lowerA: 'The lower rated team is Team A and takes the first step. Rating is the team\u2019s combined rating \u2014 the same number shown on the Teams tab.',
         lowerB: 'The lower rated team is Team B, so the higher rated team takes the first step. Rating is the team\u2019s combined rating \u2014 the same number shown on the Teams tab.',
         random: 'A coin flip per match, decided when the match is ready.',
-        manual: 'Nobody can start their veto until you set Team A on that match (Vetoes tab). Use this when you want full control.'
+        manual: 'Nobody can start their veto until you set Team A on that match (Vetoes tab). Use this when you want full control.',
+        roll: 'On each match\u2019s veto, both players roll 1\u2013100 and the higher roll chooses to be Team A or Team B, seeing what each side does. A tie rolls again. The rolls show in the match chat. You can still set Team A yourself.'
       };
       document.getElementById('vtAbNote').textContent = notes[vtAb.value] || '';
     };
@@ -2647,14 +2649,9 @@ async function drawChatTab(el) {
   // nesting a button inside a button is invalid and swallows the click. Completed rooms get no
   // pin at all — there is nothing live left to follow.
   const roomBtn = (r) => {
-    const badges = [];
-    if (r.mention) badges.push('<span class="chat-mention-badge">1</span>');       // you were @mentioned
-    else if (r.unread) badges.push('<span class="unread-dot">' + (r.unread > 9 ? '9+' : r.unread) + '</span>');
-    if (r.ping && viewerIsOrganizer()) badges.push('🔔');                  // organizer attention
-    const cnt = r.count ? ' <span class="muted small">(' + r.count + ')</span>' : '';
     const pin = r.done ? '' : `<button type="button" class="chat-pin-mini" data-pinroom="${esc(r.id)}" data-pinlabel="${esc(r.label)}" title="Keep this chat open on the right">\u{1F4CC}</button>`;
     return `<div class="chat-room-row">
-      <button class="chat-room ${r.mention ? 'mentioned' : ''} ${r.ping && viewerIsOrganizer() ? 'pinged' : ''}" data-room="${esc(r.id)}" data-label="${esc(r.label)}">${badges.length ? '<span class="chat-room-badges">' + badges.join(' ') + '</span> ' : ''}${esc(r.label)}${cnt}</button>
+      <button class="chat-room ${r.mention ? 'mentioned' : ''} ${r.ping && viewerIsOrganizer() ? 'pinged' : ''}" data-room="${esc(r.id)}" data-label="${esc(r.label)}">${chatRoomInner(r)}</button>
       ${pin}
     </div>`;
   };
@@ -2707,6 +2704,53 @@ async function drawChatTab(el) {
   const prev = _chatActiveRoom && el.querySelector('.chat-room[data-room="' + (window.CSS && CSS.escape ? CSS.escape(_chatActiveRoom) : _chatActiveRoom) + '"]');
   pick(prev || el.querySelector('.chat-room'));
   refreshPinButtons();
+  startChatListPoll(el, rooms);
+}
+
+// A room's button on the Chat tab: its markers (an @mention, else unread; a ping for organizers),
+// its name and how many messages it has.
+function chatRoomInner(r) {
+  const badges = [];
+  if (r.mention) badges.push('<span class="chat-mention-badge">1</span>');       // you were @mentioned
+  else if (r.unread) badges.push('<span class="unread-dot">' + (r.unread > 9 ? '9+' : r.unread) + '</span>');
+  if (r.ping && viewerIsOrganizer()) badges.push('\u{1F514}');                  // organizer attention
+  const cnt = r.count ? ' <span class="muted small">(' + r.count + ')</span>' : '';
+  return (badges.length ? '<span class="chat-room-badges">' + badges.join(' ') + '</span> ' : '') + esc(r.label) + cnt;
+}
+// While you are on the Chat tab its list keeps up (decision 115, Nuggets: a roll "showed, but it
+// didnt say there is an unread chat message"): it was drawn once, so a message or a roll in another
+// chat only got its marker after leaving the tab and coming back. Every 5 s the markers and counts
+// are drawn again in place; the chat being read shows none. A new chat (a match became ready) or a
+// finished one draws the list again.
+let _chatListTimer = null;
+function startChatListPoll(el, rooms) {
+  if (_chatListTimer) clearInterval(_chatListTimer);
+  const tid = T.id;
+  const sig = rs => rs.map(r => r.id + (r.done ? '/done' : '')).join(',');
+  const known = sig(rooms);
+  const timer = setInterval(async () => {
+    if (_chatListTimer !== timer || !el.isConnected || currentTab !== 'chat' || !T || T.id !== tid) {
+      clearInterval(timer);
+      if (_chatListTimer === timer) _chatListTimer = null;
+      return;
+    }
+    if (document.hidden) return;
+    let d;
+    try { d = await chatRooms(); } catch (e) { return; }
+    if (_chatListTimer !== timer || !el.isConnected || currentTab !== 'chat') return;
+    const rs = d.rooms || [];
+    if (sig(rs) !== known) { drawChatTab(el); return; }
+    for (const r of rs) {
+      const btn = el.querySelector('.chat-room[data-room="' + (window.CSS && CSS.escape ? CSS.escape(r.id) : r.id) + '"]');
+      if (!btn) continue;
+      if (r.id === _chatActiveRoom) r.unread = 0;   // being read
+      const html = chatRoomInner(r);
+      if (btn.innerHTML !== html) btn.innerHTML = html;
+      btn.classList.toggle('mentioned', !!r.mention);
+      btn.classList.toggle('pinged', !!(r.ping && viewerIsOrganizer()));
+    }
+  }, 5000);
+  _chatListTimer = timer;
 }
 
 // A match's chat link opens that chat in the dock on the right (public/app.dock.js), on top of

@@ -2983,6 +2983,18 @@ function chatAccess(t, req, room, token) {
   }
   return false;
 }
+// The roll for Team A / Team B (decision 116): 1-100 at random. TEST_ROLLS (comma-separated) is for
+// the tests only: those numbers are used first, in turn.
+const TEST_ROLLS = String(process.env.TEST_ROLLS || '').split(',').map(x => parseInt(x, 10)).filter(x => x >= 1 && x <= 100);
+function vetoRollNumber() { return TEST_ROLLS.length ? TEST_ROLLS.shift() : 1 + Math.floor(Math.random() * 100); }
+// A line from the site in a chat, like a !roll (decision 116: the rolls for Team A / Team B). It
+// counts as unread for everyone but `fafId` (the one who rolled).
+function chatSysPush(t, room, text, fafId) {
+  t.chat = t.chat || {};
+  t.chat[room] = t.chat[room] || [];
+  t.chat[room].push({ id: uid(8), at: now(), fafId: fafId || null, who: 'FAF Tournaments', sys: 1, text: String(text || '').slice(0, CHAT_MSG_LEN) });
+  if (t.chat[room].length > CHAT_MAX) t.chat[room] = t.chat[room].slice(-CHAT_MAX);
+}
 // The list of rooms a viewer can see, with labels and unread counts.
 function chatRoomsFor(t, req, token) {
   const organizer = isAdmin(t, token, req) || isOrganizer(t, req);
@@ -2992,11 +3004,16 @@ function chatRoomsFor(t, req, token) {
   const rsess = currentSession(req);
   const myPings = (rsess && t.userPings && t.userPings[rsess.fafId]) || {};
   const mySeen = (rsess && t.chatSeen && t.chatSeen[rsess.fafId]) || {};
-  const push = (id, label, done) => {
+  // Organizers read every match chat, so the players talking there made a wall of unread markers
+  // (decision 115, Nuggets: "Only organizer pings must be checked, not random chats"): for them a
+  // match chat counts no unread messages; a ping or an @mention still calls them there, and a
+  // match they play in themselves counts as for any player.
+  const ownTeams = organizer ? viewerTeamIds(t, req) : [];
+  const push = (id, label, done, quiet) => {
     const msgs = (store[id] || []);
     const seen = mySeen[id] || 0;
     // messages since this viewer last opened the room, ignoring their own
-    const unread = rsess ? msgs.filter(mm => mm.at > seen && mm.fafId !== rsess.fafId).length : 0;
+    const unread = (rsess && !quiet) ? msgs.filter(mm => mm.at > seen && mm.fafId !== rsess.fafId).length : 0;
     rooms.push({
       id, label, count: msgs.length,
       last: msgs.length ? msgs[msgs.length - 1].at : 0,
@@ -3022,7 +3039,8 @@ function chatRoomsFor(t, req, token) {
     if (!t1 || !t2 || m.team1 === 'BYE' || m.team2 === 'BYE') continue;
     const canSee = organizer || streamer || (mine && (mine.indexOf(m.team1) >= 0 || mine.indexOf(m.team2) >= 0));
     if (!canSee) continue;
-    push('match:' + m.id, matchLabel(t, m) + ' \u2014 ' + t1.name + ' vs ' + t2.name, m.status === 'done');
+    const own = ownTeams.indexOf(m.team1) >= 0 || ownTeams.indexOf(m.team2) >= 0;
+    push('match:' + m.id, matchLabel(t, m) + ' \u2014 ' + t1.name + ' vs ' + t2.name, m.status === 'done', organizer && !own);
   }
   return rooms;
 }
@@ -9418,8 +9436,15 @@ async function handleAPI(req, res, url) {
           if (at < 0) continue;  // not affected by this key
           if (keys.slice(0, at).some(k => t.poolAssign[k])) continue;
           if (m.veto && m.veto.stepIndex > 0) continue;         // veto already in progress
+          // the players' roll for the sides, and the side the winner chose, are kept (decision 116)
+          const roll = m.veto && m.veto.roll;
+          const chosenA = roll && roll.chose ? m.veto.teamA : null;
           m.veto = null;
           initMatchVetoes(t, m);
+          if (roll && m.veto) {
+            m.veto.roll = roll;
+            if (chosenA === m.team1 || chosenA === m.team2) { m.veto.teamA = chosenA; m.veto.teamB = chosenA === m.team1 ? m.team2 : m.team1; }
+          }
         }
       }
       saveDB();
@@ -10601,6 +10626,62 @@ async function handleAPI(req, res, url) {
       tlog(t, req, b.admin, 'set the veto sides (A/B) of ' + tTeamName(t, m.team1) + ' vs ' + tTeamName(t, m.team2));
       saveDB();
       return json(res, 200, { ok: true });
+    }
+
+    // ---- Team A / Team B by a roll (decision 116) ----
+    // Nuggets: "it should be decided based on rolling. Each player should be able to roll, and the
+    // winner of the roll decides if he wants to be A or B (and it shows the ban/pick order for A and
+    // B so its clear)". Each player (a team's captain) rolls 1-100 once; a tie, and both roll again;
+    // the higher roll chooses its side. The rolls go into the match chat. An organizer can still set
+    // A and B outright (veto_setab).
+    if (sub === 'veto_roll' || sub === 'veto_rollside') {
+      if (!t.veto || !t.veto.enabled) return bad(res, 'Vetoes are not enabled for this tournament');
+      if (t.veto.abMode !== 'roll') return bad(res, 'In this tournament Team A and Team B are not decided by a roll');
+      const m = matchById(t, b.matchId);
+      if (!m || !m.veto) return bad(res, 'No veto for this match');
+      if (m.status === 'done' || m.veto.done) return bad(res, 'This match\u2019s veto is over');
+      if (m.veto.teamA && m.veto.teamB) return bad(res, 'Team A and Team B are already decided');
+      const capTeam = teamOfCaptainToken(t, b.token) || teamOfSession(t, req);
+      const mine = (capTeam && (capTeam.id === m.team1 || capTeam.id === m.team2)) ? capTeam.id : null;
+      const sess = currentSession(req);
+      const room = 'match:' + m.id;
+      const R = m.veto.roll = m.veto.roll || { n: {} };
+      if (sub === 'veto_roll') {
+        const side = mine;
+        if (!side) return json(res, 403, { error: 'Only the two players in this match roll' });
+        if (R.win) return bad(res, tTeamName(t, R.win) + ' has won the roll and chooses Team A or Team B');
+        if (R.n[side] != null) return bad(res, tTeamName(t, side) + ' has already rolled');
+        const n = vetoRollNumber();
+        R.n[side] = n;
+        delete R.tie;
+        chatSysPush(t, room, tTeamName(t, side) + ' rolled ' + n + ' (1\u2013100) for Team A / Team B.', sess && sess.fafId);
+        const other = side === m.team1 ? m.team2 : m.team1;
+        if (R.n[other] != null) {
+          if (R.n[other] === n) {
+            chatSysPush(t, room, 'A tie at ' + n + ': both roll again.');
+            R.tie = n;
+            R.n = {};
+          } else {
+            R.win = R.n[other] > n ? other : side;
+            chatSysPush(t, room, tTeamName(t, R.win) + ' wins the roll (' + Math.max(n, R.n[other]) + ' to ' + Math.min(n, R.n[other]) + ') and chooses Team A or Team B.');
+          }
+        }
+        saveDB();
+        return json(res, 200, { ok: true, n, win: R.win || null, tie: R.tie || null });
+      }
+      // the winner chooses
+      if (!R.win) return bad(res, 'Both players roll first');
+      if (mine !== R.win) return json(res, 403, { error: tTeamName(t, R.win) + ' won the roll and chooses' });
+      const ab = b.side === 'A' || b.side === 'B' ? b.side : null;
+      if (!ab) return bad(res, 'Choose Team A or Team B');
+      const other = R.win === m.team1 ? m.team2 : m.team1;
+      m.veto.teamA = ab === 'A' ? R.win : other;
+      m.veto.teamB = ab === 'A' ? other : R.win;
+      R.chose = ab;
+      chatSysPush(t, room, tTeamName(t, R.win) + ' chose Team ' + ab + ': ' + tTeamName(t, m.veto.teamA) + ' is Team A, ' + tTeamName(t, m.veto.teamB) + ' is Team B.');
+      tlog(t, req, b.token, 'won the roll and chose Team ' + ab + ' in ' + tTeamName(t, m.team1) + ' vs ' + tTeamName(t, m.team2));
+      saveDB();
+      return json(res, 200, { ok: true, teamA: m.veto.teamA });
     }
 
     // ---- predictions: make or change one's own ----
