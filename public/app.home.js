@@ -753,6 +753,7 @@ async function renderHost() {
             <option value="lowerB">Lower rated is Team B (higher rated acts first)</option>
             <option value="random">Random per match</option>
             <option value="manual">I set it myself for every match</option>
+            <option value="roll">The players roll; the winner chooses A or B</option>
           </select>
           <label style="margin-top:12px">When is the veto done?</label>
           <select id="cVetoMode" style="max-width:420px">
@@ -1636,6 +1637,17 @@ function myTurnInfo() {
         text: waiting + ' match' + (waiting === 1 ? '' : 'es') + ' need Team A / Team B set before the captains can veto.',
         tab: 'vetoes', cta: 'Set them now'
       };
+    }
+  }
+  // 2. the roll for Team A / Team B (decision 116)
+  if (myTeam && T.matches && T.veto && T.veto.enabled && T.veto.abMode === 'roll') {
+    for (const m of T.matches) {
+      const v = m.veto;
+      if (!v || v.done || m.status === 'done' || (v.teamA && v.teamB) || (m.team1 !== myTeam && m.team2 !== myTeam)) continue;
+      const R = v.roll || {};
+      const opp = teamName(m.team1 === myTeam ? m.team2 : m.team1);
+      if (R.win === myTeam) return { text: 'You won the roll vs ' + opp + ': choose Team A or Team B.', tab: 'vetoes', cta: 'Choose' };
+      if (!R.win && !(R.n && R.n[myTeam] != null)) return { text: 'Roll for Team A / Team B vs ' + opp + '.', tab: 'vetoes', cta: 'Go to the veto' };
     }
   }
   // 2. map veto step

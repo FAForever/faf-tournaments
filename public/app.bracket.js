@@ -28,7 +28,8 @@ function showPoolPopup(pool) {
       lowerA: 'the lower rated team is <strong>Team A</strong> and acts first',
       lowerB: 'the higher rated team is <strong>Team A</strong> and acts first',
       random: '<strong>Team A</strong> is picked at random per match',
-      manual: '<strong>Team A</strong> is set by the organizer per match'
+      manual: '<strong>Team A</strong> is set by the organizer per match',
+      roll: 'the two players roll and the higher roll chooses <strong>Team A</strong> or <strong>Team B</strong>'
     }[(T.veto && T.veto.abMode) || 'lowerA'];
     const rows = seq.map((st, i) => `<div class="vp-step">
         <span class="vp-n">${i + 1}</span>
@@ -1680,6 +1681,40 @@ function vetoGamesTableHTML(m, rows, opts) {
   return '<table class="vgt">' + head + '<tbody>' + body + '</tbody></table>';
 }
 
+// The roll for Team A / Team B (decision 116): what each side does in the veto, both rolls, and the
+// winner's choice. Only the two players (a team's captain) roll; the higher roll chooses.
+function vetoRollHTML(m) {
+  const v = m.veto;
+  const R = v.roll || {};
+  const n = R.n || {};
+  const me = (T.viewer && T.viewer.teamId) || null;
+  const mine = (me === m.team1 || me === m.team2) ? me : null;
+  const first = (v.sequence[0] && v.sequence[0].team) || 'A';
+  const stepsOf = ab => v.sequence.map((st, i) => st.team !== ab ? ''
+    : '<span class="vr-step"><span class="vp-n">' + (i + 1) + '</span><span class="veto-act veto-act-' + (st.action === 'ban' ? 'ban' : 'pick') + '">' + (st.action === 'ban' ? 'BAN' : 'PICK') + '</span></span>').join('');
+  let h = '<div class="veto-roll">';
+  h += '<div class="vr-head">Who is Team A? Both players roll 1\u2013100, and the higher roll chooses Team A or Team B.</div>';
+  h += '<div class="vr-sides">' + ['A', 'B'].map(ab => '<div class="vr-side"><div class="vr-sidehead"><span class="veto-abtag team-' + ab + '">Team ' + ab + '</span>'
+    + (first === ab ? '<span class="muted small">acts first</span>' : '') + '</div><div class="vr-steps">' + stepsOf(ab) + '</div></div>').join('') + '</div>';
+  h += '<div class="muted small vr-dec">Steps in the order they are played. The map left over at the end is the decider.</div>';
+  h += '<div class="vr-rolls">' + [m.team1, m.team2].map(id => {
+    const r = n[id];
+    const can = !R.win && r == null && id === mine;
+    return '<div class="vr-roll' + (R.win === id ? ' won' : '') + '" data-vrteam="' + esc(id) + '"><span class="vr-name">' + esc(bracketLabel(id)) + '</span>'
+      + (r != null ? '<span class="vr-n">' + r + '</span>' : '<span class="muted small">' + (can ? '' : 'has not rolled yet') + '</span>')
+      + (can ? '<button class="btn primary small" data-vroll="' + esc(m.id) + '">Roll</button>' : '') + '</div>';
+  }).join('') + '</div>';
+  if (R.tie && !R.win && !Object.keys(n).length) h += '<div class="muted small vr-tie">A tie at ' + R.tie + ': both roll again.</div>';
+  if (R.win) {
+    const lose = R.win === m.team1 ? m.team2 : m.team1;
+    h += '<div class="vr-win"><strong>' + esc(bracketLabel(R.win)) + '</strong> won the roll (' + n[R.win] + ' to ' + n[lose] + ')'
+      + (R.win === mine
+        ? '. Choose your side: <button class="btn primary small" data-vside="A">Team A</button> <button class="btn primary small" data-vside="B">Team B</button>'
+        : ' and chooses Team A or Team B.') + '</div>';
+  }
+  return h + '</div>';
+}
+
 function vetoHTML(m) {
   if (!m.veto) return m.fveto ? factionOnlyHTML(m) : '';
   const v = m.veto;
@@ -1700,19 +1735,28 @@ function vetoHTML(m) {
   let h = '<div class="vetobox' + ((v.done || closedByResult) ? ' done' : '') + '">';
 
   const abSet = !!(v.teamA && v.teamB);
+  // Team A / Team B by a roll (decision 116)
+  const rollMode = !!(T.veto && T.veto.abMode === 'roll');
 
-  // A/B legend
-  h += `<div class="veto-ab">
+  // A/B legend (with a roll, only once the sides are chosen: the roll box explains them until then)
+  if (abSet || !rollMode) {
+    h += `<div class="veto-ab">
     <span class="veto-abtag team-A">A: ${esc(nameA)}</span>
     <span class="veto-abtag team-B">B: ${esc(nameB)}</span>
   </div>`;
+  }
   // organizer picks A (required up front when the tournament is set to manual A/B)
   if (isOrg && v.stepIndex === 0 && !v.done) {
-    h += `<div class="veto-abset${abSet ? '' : ' needed'}">
-      <span class="muted small">${abSet ? 'Set Team A (acts first):' : 'Pick Team A to open this veto:'}</span>
+    h += `<div class="veto-abset${abSet || rollMode ? '' : ' needed'}">
+      <span class="muted small">${abSet ? 'Set Team A (acts first):' : rollMode ? 'The players roll for it, or set Team A yourself:' : 'Pick Team A to open this veto:'}</span>
       <button class="btn ${v.teamA === m.team1 ? 'primary' : 'ghost'} small" data-veto-seta="${m.id}" data-team="${m.team1}">${esc(teamName(m.team1))}</button>
       <button class="btn ${v.teamA === m.team2 ? 'primary' : 'ghost'} small" data-veto-seta="${m.id}" data-team="${m.team2}">${esc(teamName(m.team2))}</button>
     </div>`;
+  }
+  if (rollMode && !abSet && !v.done && !closedByResult) {
+    h += vetoRollHTML(m);
+    h += '</div>';
+    return h;
   }
   // nobody can act until A/B exists
   if (!abSet && !v.done) {
@@ -1882,6 +1926,23 @@ function wireVeto(box, m) {
   // Preview (decision 93): the map's details on top; a map already marked stays marked
   box.querySelectorAll('[data-veto-peek]').forEach(b => {
     b.onclick = (e) => { e.preventDefault(); e.stopPropagation(); showMapInfo(b.dataset.vetoPeek); };
+  });
+  // the roll for Team A / Team B (decision 116)
+  box.querySelectorAll('[data-vroll]').forEach(btn => {
+    btn.onclick = async () => {
+      btn.disabled = true;
+      try {
+        const r = await api('/api/t/' + T.id + '/veto_roll', { matchId: m.id, token: viewToken() });
+        toast('You rolled ' + r.n + (r.tie ? ': a tie, both roll again' : ''));
+        await refresh();
+      } catch (e) { btn.disabled = false; toast(e.message, true); }
+    };
+  });
+  box.querySelectorAll('[data-vside]').forEach(btn => {
+    btn.onclick = async () => {
+      try { await api('/api/t/' + T.id + '/veto_rollside', { matchId: m.id, side: btn.dataset.vside, token: viewToken() }); toast('You are Team ' + btn.dataset.vside); await refresh(); }
+      catch (e) { toast(e.message, true); }
+    };
   });
   box.querySelectorAll('[data-veto-seta]').forEach(btn => {
     btn.onclick = async () => {
