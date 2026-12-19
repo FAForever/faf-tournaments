@@ -1,6 +1,6 @@
 # FAF Tournaments: reference
 
-How each feature works, in detail, and notes on the architecture. The [README](../README.md) has the overview, how to run the site, its settings and how to update it.
+How each feature works, in detail, and notes on the architecture. The [README](../README.md) says what the site does; [running.md](running.md) says how to run it, its settings and how to update it.
 
 ## Features
 
