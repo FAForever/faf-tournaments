@@ -491,6 +491,7 @@ function eliminationPlacingsTable(teams, champ, division) {
     if (st !== prevStage) { rank = shown; prevStage = st; }
     const label = champion === team.id ? '1' : (!team.out ? '—' : String(rank));
     const note = champion === team.id ? '🏆 Champion' : (!team.out ? (for3rd(team.id) ? 'Plays for 3rd place' : 'Still in') :
+      team.out.replaced ? 'Replaced by ' + (team.playoffReplacedBy ? teamName(team.playoffReplacedBy) : 'another player') + ' (' + roundKeyLabel(team.out.bracket, team.out.round, division) + ')' :
       team.out.bracket === '3p' ? (team.out.place === 3 ? 'Won the 3rd place match' : 'Lost the 3rd place match') :
       team.out.bracket === 'gf' || /^(Playoffs )?final$/i.test(roundKeyLabel(team.out.bracket, team.out.round, division)) ? 'Lost the final' :
       outInText(roundKeyLabel(team.out.bracket, team.out.round, division)));

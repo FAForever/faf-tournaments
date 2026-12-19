@@ -1389,7 +1389,12 @@ function resetPlayoffs(t, keepPicks) {
     if (t.chatPings) delete t.chatPings['match:' + id];
     if (t.poolAssign && t.poolAssign['match:' + id]) { delete t.poolAssign['match:' + id]; dropped++; }
   }
-  for (const tm of (t.teams || [])) delete tm.stage2Seed;
+  for (const tm of (t.teams || [])) {
+    delete tm.stage2Seed;
+    // a replacement in the playoffs (decision 114) goes with them: built again from the Swiss table
+    if (tm.out && tm.out.replaced) { tm.eliminated = false; tm.out = null; }
+    delete tm.playoffReplacedBy;
+  }
   s2.built = 0;
   s2.field = [];
   if (!keepPicks) {
@@ -3550,6 +3555,8 @@ function publicView(t) {
       invites: (x.invites || []).map(iv => ({ playerId: iv.playerId, name: iv.name, at: iv.at || 0 })),
       eliminated: x.eliminated || false,
       out: x.out || null,
+      // replaced in the playoffs (decision 114): by whom
+      playoffReplacedBy: x.playoffReplacedBy || null,
       // taken out of the Swiss by an organizer (decision 94): after how many rounds
       withdrawn: x.withdrawn ? { round: x.withdrawn.round || 0, at: x.withdrawn.at || 0 } : null,
       finalRank: x.finalRank || null
@@ -7754,6 +7761,57 @@ async function handleAPI(req, res, url) {
       PRED.stampLocks(t, PRED_CTX);
       saveDB();
       return json(res, 200, { ok: true, forfeits: won.length });
+    }
+
+    // ---- a player in the playoffs of a Swiss replaced by one knocked out in the Swiss (decision 114) ----
+    // Legend of the Stars: "I might need a feature where I can replace a player in the playoffs from
+    // a player who already got knocked out in swiss" (a finalist fell ill). The one coming in takes
+    // the other's place, playoff seed and next match; both keep their own Swiss record. The one
+    // replaced leaves the playoffs, shown as replaced at that round, and their played playoff
+    // matches stay as they were. Only while that match has not started; its map and faction vetoes
+    // start again. Someone replaced can be brought back the same way.
+    if (sub === 'playoff_replace') {
+      if (!canOrganize(t, req, b)) return json(res, 403, { error: 'Organizer rights required' });
+      if (t.bracketType !== 'swiss' || t.status !== 'running') return bad(res, 'Only the playoffs of a running Swiss stage');
+      const out = teamById(t, String(b.teamId || ''));
+      const inn = teamById(t, String(b.replacementId || ''));
+      if (!out || !inn) return bad(res, 'Pick who is replaced and who comes in');
+      if (out.id === inn.id) return bad(res, 'Pick someone else to come in');
+      const sc = playoffScopes(t).find(x => { const c = stageTwoCfg(x.v); return c && c.built && (c.field || []).indexOf(out.id) >= 0; });
+      if (!sc) return bad(res, out.name + ' is not in the playoffs');
+      const s2 = stageTwoCfg(sc.v);
+      if (out.eliminated || out.playoffReplacedBy) return bad(res, out.name + ' is already out of the playoffs');
+      const pms = playoffMatches(sc.v);
+      const openOf = id => pms.find(m => m.status !== 'done' && m.status !== 'bye' && (m.team1 === id || m.team2 === id));
+      const cur = openOf(out.id);
+      if (!cur) return bad(res, out.name + ' has no playoff match left to play');
+      if (cur.status === 'live' || (Array.isArray(cur.games) && cur.games.length) || cur.pendingReport) {
+        return bad(res, out.name + '\u2019s match has started. Enter its result first, then replace them for the next one.');
+      }
+      if ((inn.division || 0) !== (out.division || 0)) return bad(res, 'Pick someone from the same division');
+      const wasIn = (s2.field || []).indexOf(inn.id) >= 0;
+      if (openOf(inn.id)) return bad(res, inn.name + ' is in the playoffs');
+      if (wasIn && !inn.playoffReplacedBy) return bad(res, inn.name + ' already played in the playoffs');
+      // the match, its vetoes started again for the one coming in
+      if (cur.team1 === out.id) cur.team1 = inn.id;
+      if (cur.team2 === out.id) cur.team2 = inn.id;
+      cur.veto = null;
+      cur.fveto = null;
+      initMatchVetoes(t, cur);
+      inn.stage2Seed = out.stage2Seed;
+      inn.eliminated = false;
+      inn.out = null;
+      delete inn.playoffReplacedBy;
+      out.eliminated = true;
+      out.out = { bracket: cur.bracket, round: cur.round, replaced: 1 };
+      out.playoffReplacedBy = inn.id;
+      if (!wasIn) s2.field.push(inn.id);
+      const opp = cur.team1 === inn.id ? cur.team2 : cur.team1;
+      tlog(t, req, b.admin, 'replaced ' + out.name + ' with ' + inn.name + ' in the playoffs' + (opp ? ' (their next match is against ' + tTeamName(t, opp) + ')' : ''));
+      audit(req, 'playoff_replaced', { tournamentId: t.id, tournamentName: t.name, token: b.admin, detail: out.name + ' replaced by ' + inn.name + ' in the playoffs' });
+      PRED.stampLocks(t, PRED_CTX);
+      saveDB();
+      return json(res, 200, { ok: true, match: cur.id });
     }
 
     // ===== opponent picking =====
