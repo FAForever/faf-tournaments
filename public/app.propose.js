@@ -249,7 +249,7 @@ function proposalCardHTML(q) {
   if (q.checkInDeadline) signups.push('check-in');
   if (q.requireDiscord) signups.push('Discord name required');
   if (!q.playerReporting) signups.push('organizers report the scores');
-  const rating = [q.ratingType === 'none' ? 'No rating' : (typeof ratingTypeLabel === 'function' ? ratingTypeLabel(q.ratingType) : q.ratingType) + ' rating'];
+  const rating = [q.ratingType === 'none' ? 'No rating' : (typeof ratingTypeLabel === 'function' ? ratingTypeLabel(q.ratingType) : q.ratingType) + (q.ratingType === 'rc' ? '' : ' rating')];
   if (q.minRating != null || q.maxRating != null) rating.push((q.minRating != null ? q.minRating : '0') + '-' + (q.maxRating != null ? q.maxRating : 'any'));
   if (q.maxTeamRating != null) rating.push('team max ' + q.maxTeamRating);
   if (q.ratingCap != null) rating.push('capped at ' + q.ratingCap);

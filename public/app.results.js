@@ -1218,7 +1218,7 @@ async function drawAdmin(el) {
       <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
         <select id="aiRatingType" style="flex:1;min-width:220px">
           ${[['global', 'Global (fetched from FAF)'], ['1v1', '1v1 / ladder (fetched)'], ['2v2', '2v2 (fetched)'], ['3v3', '3v3 (fetched)'], ['4v4', '4v4 (fetched)'],
-             ['rc', "Fearghal's RC \u2014 best of 2v2/3v3/4v4/Global, blended to 300 games (fetched)"], ['none', 'None \u2014 players enter their own rating']]
+             ['rc', 'RC Rating (best of 2v2/3v3/4v4/Global, blended to 300 games, fetched)'], ['none', 'None \u2014 players enter their own rating']]
             .map(o => '<option value="' + o[0] + '"' + ((T.ratingType || 'global') === o[0] ? ' selected' : '') + '>' + esc(o[1]) + '</option>').join('')}
         </select>
         <button class="btn" id="aiRatingTypeSave">Save</button>

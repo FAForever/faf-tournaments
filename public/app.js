@@ -95,12 +95,14 @@ function ratingSourceHtml(t) {
   const when = T2.ratingDate
     ? 'as of ' + esc(fmtDate(new Date(T2.ratingDate).toISOString()))
     : 'at signup time';
-  return 'Uses your <strong>' + esc(ratingTypeLabel(T2.ratingType)) + '</strong> rating, taken <strong>'
+  return 'Uses your <strong>' + esc(ratingTypeLabel(T2.ratingType)) + '</strong>' + ratingWord(T2.ratingType) + ', taken <strong>'
     + when + '</strong><span class="muted"> \u2014 pulled from FAF automatically</span>';
 }
+// " rating" after a board's name in a sentence; the RC Rating already says it (decision 119)
+function ratingWord(rt) { return rt === 'rc' ? '' : ' rating'; }
 function ratingTypeLabel(rt) {
   return rt === 'global' ? 'Global' : rt === '1v1' ? '1v1 / ladder'
-       : rt === 'rc' ? "Fearghal's RC (best of 2v2/3v3/4v4/Global, blended to 300 games)"
+       : rt === 'rc' ? 'RC Rating (best of 2v2/3v3/4v4/Global, blended to 300 games)'
        : rt || 'Global';
 }
 

@@ -724,7 +724,7 @@ async function showAllRatings(p, refresh) {
         </tr>`;
       }).join('')}
       </tbody></table>
-      ${counts === 'rc' ? '<p class="muted small" style="margin-top:8px">This tournament uses <strong>Fearghal\u2019s RC</strong>, a blend of the 2v2/3v3/4v4/Global boards above rather than any single one.</p>' : ''}
+      ${counts === 'rc' ? '<p class="muted small" style="margin-top:8px">This tournament uses the <strong>RC Rating</strong>, a blend of the 2v2/3v3/4v4/Global boards above rather than any single one.</p>' : ''}
       ${d.capped != null ? '<p class="muted small" style="margin-top:8px">Their ' + esc(ratingTypeLabel(counts)) + ' of <strong>' + d.countsRating + '</strong> is above this tournament\u2019s cap, so it counts as <strong>' + d.capped + '</strong>.</p>' : ''}`;
   };
   modal(`<h3>${esc(p.name)} <span class="muted" style="font-weight:400">\u2014 all ratings</span></h3>

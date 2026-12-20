@@ -4130,16 +4130,16 @@ async function ratingPerSettings(t, fafId, token) {
   return (await fafRatingProbe(fafId, t.ratingType, t.ratingDate, token)).rating;
 }
 
-// ---- Fearghal's RC rating ----
-// The player's highest rating among 2v2 / 3v3 / 4v4 / (Global - 50); 1v1 is excluded.
+// ---- the RC Rating ----
+// The player's highest rating among 2v2 / 3v3 / 4v4 / Global; 1v1 is excluded. Global counts in full
+// (decision 119: it used to count 50 less).
 // If the top board has fewer than 300 games, the next-highest boards' ratings are blended in,
 // weighted by the games taken from each, until 300 games are covered (or history runs out).
 const RC_BOARDS = ['2v2', '3v3', '4v4', 'global'];
 const RC_TARGET_GAMES = 300;
-const RC_GLOBAL_PENALTY = 50;
 
 function computeRC(boards) {
-  // boards: [{ rating, games }] with the global penalty already applied; ignore empty boards
+  // boards: [{ rating, games }]; ignore empty boards
   const usable = boards.filter(x => x && x.rating != null && x.games > 0)
     .sort((a, b) => b.rating - a.rating);
   if (!usable.length) return null;
@@ -4190,7 +4190,6 @@ async function fafRcProbe(fafId, asOfMs, token) {
       if (a.rating == null && a.status !== 200) a = await fafJournalRating('player.id==' + fafId, lbName, cutoffIso, token);
     } catch (e) { a = { status: 'error', rating: null, games: null }; }
     let rating = a.rating, games = a.games;
-    if (rating != null && key === 'global') rating -= RC_GLOBAL_PENALTY;
     // count unknown (shouldn't happen — the journal entry carries totalGames): assume a full
     // history so the board still counts (top board alone) rather than vanishing from the blend
     if (rating != null && (games == null || !isFinite(games))) games = RC_TARGET_GAMES;
@@ -7022,7 +7021,7 @@ async function handleAPI(req, res, url) {
           const parts2 = probe.attempts || Object.values(probe.boards || {});
           const any200 = parts2.some(a => a.status === 200);
           if (any200) return bad(res, t.ratingType === 'rc'
-            ? 'FAF has no rated 2v2/3v3/4v4/Global games for your account as of the tournament date, so no RC rating can be calculated.'
+            ? 'FAF has no rated 2v2/3v3/4v4/Global games for your account as of the tournament date, so no RC Rating can be calculated.'
             : 'FAF has no ' + t.ratingType + ' rating for your account as of the tournament date \u2014 you may not have played ranked ' + t.ratingType + ' games by then.');
           return bad(res, 'Could not fetch your rating from FAF right now \u2014 please try again in a moment.');
         }
@@ -7103,7 +7102,7 @@ async function handleAPI(req, res, url) {
           eligible: null,
           message: any200
             ? (t.ratingType === 'rc'
-                ? 'FAF has no rated 2v2/3v3/4v4/Global games for your account as of this tournament\u2019s date, so no RC rating can be worked out.'
+                ? 'FAF has no rated 2v2/3v3/4v4/Global games for your account as of this tournament\u2019s date, so no RC Rating can be worked out.'
                 : 'FAF has no ' + t.ratingType + ' rating for your account as of this tournament\u2019s date \u2014 you may not have played ranked ' + t.ratingType + ' games by then.')
             : 'Could not reach FAF for your rating just now. Try again in a moment.'
         });
