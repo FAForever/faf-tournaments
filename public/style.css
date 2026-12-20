@@ -1489,6 +1489,25 @@ span.veto-act-pick { background: rgba(87,196,106,0.15); border: 1px solid rgba(8
 tr.mt-mine > td { background: rgba(217,164,74,0.07); }
 tr.mt-mine > td:first-child { box-shadow: inset 3px 0 0 var(--amber); }
 tr.mt-mine:hover > td { background: rgba(217,164,74,0.12); }
+/* per-game results (decision 122): the game rows of a report, and the games table */
+.gr-list { margin: 8px 0 0; }
+.gr-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; padding: 8px 0; border-bottom: 1px solid var(--line-solid); }
+.gr-n { font-family: var(--mono); font-size: 12px; color: var(--muted); min-width: 64px; }
+.gr-row .gr-map { flex: 1 1 170px; min-width: 150px; width: auto; }
+.gr-win { display: flex; gap: 4px; flex-wrap: wrap; }
+.gr-row .gr-rep { flex: 0 1 140px; width: 140px; min-width: 110px; font-family: var(--mono); }
+.gr-tools { display: flex; gap: 8px; margin: 8px 0 0; flex-wrap: wrap; }
+.gr-score { margin: 10px 0 0; font-size: 13px; }
+.gr-done, .gr-pending { margin: 8px 0 10px; }
+.gtable { width: 100%; border-collapse: collapse; font-size: 13px; margin-top: 4px; }
+.gtable th { font-family: var(--display); font-size: 10px; letter-spacing: 1px; text-transform: uppercase; color: var(--muted); text-align: left; padding: 4px 6px; border-bottom: 1px solid var(--line-solid); font-weight: 600; }
+.gtable td { padding: 5px 6px; border-bottom: 1px solid var(--line-solid); vertical-align: middle; }
+.gtable .gt-n { font-family: var(--mono); color: var(--muted); width: 1%; white-space: nowrap; }
+.gtable .gt-rep { font-family: var(--mono); font-size: 12px; }
+.gt-win { color: #3fb950; font-weight: 600; }
+.gtable tr.gt-draw td { color: var(--muted); }
+.md-games { margin: 10px 0 0; }
+.vgt td.vgt-w, .vgt th.vgt-w { white-space: nowrap; }
 /* replay links inside the match details popup */
 .md-replays { margin: 10px 0 0; font-size: 12px; text-align: center; }
 .md-replays a { margin-right: 2px; }

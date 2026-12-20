@@ -164,6 +164,9 @@ function loadDB() {
     // the 'beaten' tiebreak counts an opponent's wins minus its losses (decision 113); one finished
     // before keeps counting wins, so its table stays as it was
     if (t.beatenBy === undefined && t.status !== 'finished') t.beatenBy = 'net';
+    // per-game results (decision 122): on for a tournament not started yet; one already running or
+    // over keeps the scores it was reported with
+    if (t.gameResults === undefined) t.gameResults = (!t.imported && ['signup', 'draft', 'drafted'].indexOf(t.status) >= 0) ? 1 : 0;
     if (t.lobbyOptions === undefined) t.lobbyOptions = '';
     if (t.mods === undefined) t.mods = '';
     if (t.imported === undefined) t.imported = false;
@@ -1223,6 +1226,41 @@ function playoffPickSetting(t) {
 function playoffMatches(t) {
   return (t.matches || []).filter(m => m.bracket === 'wb' || m.bracket === 'lb' || m.bracket === 'gf' || m.bracket === '3p');
 }
+// ---- per-game results (decision 122) ----
+// Games as sent with a report: { map, winner (a team id, or 'draw'), replay }, in the order played.
+// Counted on from the score before them (from1, from2: a grand final's head start included) and
+// numbered from `base` games already decided: a draw keeps its number for the game played again.
+// A player may only name a map that is no secret any more; a replay is required for a game won when
+// `needReplay`. Returns { rows, w1, w2 } (the score after them) or { error }.
+function cleanGameRows(t, m, rows, o) {
+  if (!Array.isArray(rows)) return { error: 'No games were given' };
+  if (rows.length > 30) return { error: 'Too many games' };
+  const maxW = Math.ceil((m.bo || 1) / 2);
+  let w1 = o.from1, w2 = o.from2, n = o.base;
+  const revealed = o.player ? revealedSecrets(t) : null;
+  const out = [];
+  for (const r0 of rows) {
+    const r = (r0 && typeof r0 === 'object') ? r0 : {};
+    const no = n + 1;
+    if (w1 >= maxW || w2 >= maxW) return { error: 'The series was already decided before game ' + no };
+    const win = r.winner === 'draw' ? null : String(r.winner || '');
+    if (win !== null && win !== m.team1 && win !== m.team2) return { error: 'Choose who won game ' + no };
+    const replay = String(r.replay || '').replace(/\D/g, '').slice(0, 24);
+    if (o.needReplay && win !== null && !replay) return { error: 'Give the replay ID of game ' + no };
+    let map = r.map ? String(r.map).slice(0, 40) : null;
+    if (map) {
+      const src = mapById(t, map);
+      if (!src) return { error: 'Game ' + no + ': that map is not in this tournament' };
+      if (revealed && src.secret && !revealed[map]) return { error: 'Game ' + no + ': that map is not known yet' };
+    }
+    out.push({ n: no, map, winner: win, replay });
+    if (win === m.team1) w1++;
+    else if (win === m.team2) w2++;
+    if (win !== null) n++;
+  }
+  return { rows: out, w1, w2 };
+}
+
 // Has anything happened in this match that a redo would destroy? A result, a live score, a
 // pending report, or a single map or faction choice.
 function matchTouched(m) {
@@ -3548,6 +3586,7 @@ function publicView(t) {
     requireDiscord: t.requireDiscord ? 1 : 0,
     matchTimes: t.matchTimes ? 1 : 0, timeApproval: t.timeApproval ? 1 : 0, roundWin: t.roundWin || null,
     playerReporting: t.playerReporting === undefined ? 1 : (t.playerReporting ? 1 : 0),
+    gameResults: t.gameResults ? 1 : 0,
     veto: t.veto || { enabled: false, mode: 'upfront' },
     plannedR1: Array.isArray(t.plannedR1) ? t.plannedR1.map(p => p.slice()) : null,
     status: t.status, createdAt: t.createdAt,
@@ -4479,6 +4518,8 @@ async function handleAPI(req, res, url) {
       // The "3-0s pick from the 3-2s" option always seeds by the beaten score.
       tiebreak: tiebreakForPick(!!b.pickOpponents, cleanPickMode(b.pickMode), b.tiebreak),
       beatenBy: 'net',   // decision 113
+      // each game of a series is reported with its map, its winner and its replay (decision 122)
+      gameResults: (b.gameResults === 0 || b.gameResults === false) ? 0 : 1,
       // declared up front so the bracket can say so from the start (0 = play it out)
       stopAtAlive: intIn(b.stopAtAlive, 0, 128, 0),
       cfg: null, maps: {}, mapDb: [], mapPools: [], poolAssign: {},
@@ -6123,6 +6164,8 @@ async function handleAPI(req, res, url) {
       if (!canSeeMapPrep(t, tok, req)) {
         const inPlay = {};
         for (const m of (view.matches || [])) {
+          // a game's map, played or reported (decision 122)
+          for (const g of (m.games || []).concat((m.pendingReport && m.pendingReport.games) || [])) if (g && g.map) inPlay[g.map] = 1;
           if (!m.veto) continue;
           for (const id of (m.veto.remaining || [])) inPlay[id] = 1;
           for (const x of (m.veto.banned || [])) inPlay[x.map] = 1;
@@ -9146,7 +9189,12 @@ async function handleAPI(req, res, url) {
           if (prob) return bad(res, prob.replace(' before publishing', ''));
         }
       }
-      const touched = ['description', 'rewards', 'prizeCurrency', 'prizeAmount', 'sponsors', 'streams', 'minRating', 'maxRating', 'maxTeamRating', 'ratingCap', 'lobbyOptions', 'mods', 'signupMode', 'requireDiscord', 'matchTimes', 'timeApproval', 'playerReporting', 'checkInDeadline', 'veto'].filter(k => b[k] !== undefined);
+      // per-game results (decision 122) are decided before the bracket starts: a series half reported
+      // one way and half the other would have games without their map or winner
+      if (b.gameResults !== undefined && !!b.gameResults !== !!t.gameResults && (t.status === 'running' || t.status === 'finished')) {
+        return bad(res, 'How games are reported can only be changed before the bracket starts');
+      }
+      const touched = ['description', 'rewards', 'prizeCurrency', 'prizeAmount', 'sponsors', 'streams', 'minRating', 'maxRating', 'maxTeamRating', 'ratingCap', 'lobbyOptions', 'mods', 'signupMode', 'requireDiscord', 'matchTimes', 'timeApproval', 'playerReporting', 'gameResults', 'checkInDeadline', 'veto'].filter(k => b[k] !== undefined);
       if (nextSched && (nextSched.dayTimesMode !== (t.dayTimesMode || null) || JSON.stringify(nextSched.dayTimes || null) !== JSON.stringify(t.dayTimes || null))) {
         touched.push(nextSched.dayTimesMode === 'perday' ? 'start time per day'
           : (nextSched.dayTimesMode === 'same' ? 'same start time every day' : 'start times per day (unanswered)'));
@@ -9197,6 +9245,7 @@ async function handleAPI(req, res, url) {
         if (!t.timeApproval) for (const m of (t.matches || [])) if (m.time && !m.time.ok) m.time.ok = 1;
       }
       if (b.playerReporting !== undefined) t.playerReporting = !!b.playerReporting;
+      if (b.gameResults !== undefined) t.gameResults = b.gameResults ? 1 : 0;
       if (b.name !== undefined) { const nm = cleanName(b.name, 60); if (nm) t.name = nm; }
       if (nextSched) { t.dayTimesMode = nextSched.dayTimesMode; t.dayTimes = nextSched.dayTimes; }
       if (b.eventDate !== undefined) t.eventDate = cleanDate(b.eventDate);
@@ -10930,6 +10979,24 @@ async function handleAPI(req, res, url) {
       }
       if (m.status === 'done') return bad(res, 'The series is decided \u2014 only the organizer can correct it');
       if (m.status !== 'ready' && m.status !== 'live') return bad(res, 'Match not ready yet');
+      // Game by game (decision 122): the games played since the confirmed score, each with its map,
+      // its winner (or a draw) and its replay; the score is counted from them. One game or the whole
+      // series at once, and the opponent confirms the lot once.
+      if (t.gameResults) {
+        const c1 = m.score1 != null && m.score1 >= 0 ? m.score1 : (m.hcap ? 1 : 0);
+        const c2 = m.score2 != null && m.score2 >= 0 ? m.score2 : 0;
+        const g = cleanGameRows(t, m, b.games, { from1: c1, from2: c2, base: Math.max(0, c1 - (m.hcap ? 1 : 0) + c2), needReplay: true, player: true });
+        if (g.error) return bad(res, g.error);
+        if (!g.rows.length) return bad(res, 'Add the games played');
+        m.pendingReport = { score1: g.w1, score2: g.w2, games: g.rows,
+          replayIds: g.rows.filter(r => r.winner).map(r => r.replay),
+          drawReplayIds: g.rows.filter(r => !r.winner && r.replay).map(r => r.replay),
+          byTeam: myTeam.id, byName: actorOf(req, b).name || myTeam.name, at: now() };
+        PRED.stampLocks(t, PRED_CTX);
+        tlog(t, req, b.token, 'submitted ' + g.rows.length + ' game' + (g.rows.length === 1 ? '' : 's') + ' (' + g.w1 + '\u2013' + g.w2 + ') for ' + tTeamName(t, m.team1) + ' vs ' + tTeamName(t, m.team2) + ' (awaiting confirmation)');
+        saveDB();
+        return json(res, 200, { ok: true, pending: 1 });
+      }
       const maxW = Math.ceil(m.bo / 2);
       const s1 = parseInt(b.score1, 10), s2 = parseInt(b.score2, 10);
       if (!(s1 >= 0 && s2 >= 0 && s1 <= maxW && s2 <= maxW)) return bad(res, 'Scores must be between 0 and ' + maxW);
@@ -10974,6 +11041,7 @@ async function handleAPI(req, res, url) {
       }
       tlog(t, req, b.token, 'confirmed ' + pr.score1 + '\u2013' + pr.score2 + ' for ' + tTeamName(t, m.team1) + ' vs ' + tTeamName(t, m.team2));
       if (m.status === 'done') return bad(res, 'The series was decided in the meantime');
+      if (Array.isArray(pr.games) && pr.games.length) m.games = (m.games || []).concat(pr.games);
       m.replayIds = (m.replayIds || []).concat(pr.replayIds);
       if (pr.drawReplayIds && pr.drawReplayIds.length) m.drawReplayIds = (m.drawReplayIds || []).concat(pr.drawReplayIds).slice(0, 15);
       const maxW = Math.ceil(m.bo / 2);
@@ -11068,6 +11136,27 @@ async function handleAPI(req, res, url) {
       if (!admin && (!capTeam || (capTeam.id !== m.team1 && capTeam.id !== m.team2))) {
         return json(res, 403, { error: 'Only the two captains or the organizer can report this match' });
       }
+
+      // Game by game (decision 122): the organizer sends the whole series' games, which replace the
+      // stored ones, and the score is counted from them (it may come along, and must then agree). None
+      // at all is a result without games: a forfeit, or a decision.
+      let gameRows = null;
+      if (t.gameResults && Array.isArray(b.games)) {
+        const head = m.hcap ? 1 : 0;
+        const g = cleanGameRows(t, m, b.games, { from1: head, from2: 0, base: 0 });
+        if (g.error) return bad(res, g.error);
+        gameRows = g.rows;
+        const blank = (b.score1 === undefined || b.score1 === '') && (b.score2 === undefined || b.score2 === '');
+        if (gameRows.length || !(b.forfeit && !b.winner && blank)) {
+          if (!blank && (parseInt(b.score1, 10) !== g.w1 || parseInt(b.score2, 10) !== g.w2)) {
+            return bad(res, 'The score has to match the games: ' + g.w1 + '\u2013' + g.w2);
+          }
+          b.score1 = String(g.w1); b.score2 = String(g.w2);
+        }
+        b.replayIds = gameRows.filter(r => r.winner).map(r => r.replay).filter(Boolean);
+        b.drawReplayIds = gameRows.filter(r => !r.winner).map(r => r.replay).filter(Boolean);
+      }
+      const keepGames = () => { if (gameRows) { if (gameRows.length) m.games = gameRows; else delete m.games; } };
 
       // Everything that can refuse a CORRECTION is checked before it reopens the match. It used to
       // be checked after: a correction with a typo in it (a 3 in a Bo3) was refused, but the match
@@ -11185,6 +11274,7 @@ async function handleAPI(req, res, url) {
         if (!winId || winId === 'BYE') return bad(res, 'The opponent is not set yet');
         m.forfeit = ffId;
         m.pendingReport = null;
+        keepGames();
         const fs1 = ffId === m.team1 ? -1 : maxW, fs2 = ffId === m.team1 ? maxW : -1;
         tlog(t, req, b.token, tTeamName(t, ffId) + ' forfeited vs ' + tTeamName(t, winId) + ' \u2014 win awarded to ' + tTeamName(t, winId) + (m.status === 'done' ? ' (correction)' : ''));
         finalizeMatch(t, m, fs1, fs2, winId);
@@ -11209,6 +11299,7 @@ async function handleAPI(req, res, url) {
         m.drawReplayIds = b.drawReplayIds.map(x => String(x).trim().replace(/\D/g, '').slice(0, 24)).filter(Boolean).slice(0, 15);
         if (!m.drawReplayIds.length) delete m.drawReplayIds;
       }
+      keepGames();
       // Optional explicit winner (organizer only). Lets a match be finalized with a winner even
       // when the score doesn't reach the normal threshold — e.g. it was 1-1 and one side forfeited,
       // or any inconclusive score the organizer needs to resolve. Replay IDs are kept as normal.
