@@ -713,7 +713,7 @@ async function renderHost() {
           <option value="2v2">2v2 (fetched)</option>
           <option value="3v3">3v3 (fetched)</option>
           <option value="4v4">4v4 (fetched)</option>
-          <option value="rc">Fearghal's RC — best of 2v2/3v3/4v4/Global, blended to 300 games (fetched)</option>
+          <option value="rc">RC Rating (best of 2v2/3v3/4v4/Global, blended to 300 games, fetched)</option>
           <option value="none">None — players enter their own rating</option>
         </select>
 
@@ -1465,7 +1465,7 @@ function maybePromptLateSignup() {
   }
   const autoRated = fafAuth.enabled && T.ratingType && T.ratingType !== 'none';
   const ratingInfo = autoRated
-    ? '<p class="muted small">Your <strong>' + esc(ratingTypeLabel(T.ratingType)) + '</strong> rating will be pulled from FAF automatically' + (T.ratingDate ? ' as of <strong>' + new Date(T.ratingDate).toLocaleDateString() + '</strong>' : '') + ' \u2014 you don\u2019t enter it.</p>'
+    ? '<p class="muted small">Your <strong>' + esc(ratingTypeLabel(T.ratingType)) + '</strong>' + ratingWord(T.ratingType) + ' will be pulled from FAF automatically' + (T.ratingDate ? ' as of <strong>' + new Date(T.ratingDate).toLocaleDateString() + '</strong>' : '') + ' \u2014 you don\u2019t enter it.</p>'
     : '<p class="muted small">Enter your FAF rating:</p><input type="number" id="lsRating" min="0" max="4000" placeholder="e.g. 1500" style="width:140px">';
   modal(`<h3>Sign up as a late entry?</h3>
     <p>Do you want to sign up to <strong>${esc(T.name)}</strong> as a late signup?</p>

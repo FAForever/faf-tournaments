@@ -128,7 +128,8 @@ How each feature works, in detail, and notes on the architecture. The [README](.
 - Hosting approval: when FAF login is on, creating a tournament requires per-account approval by a site admin (Requests tab) or a directorship. When it is off, anyone can create, as before.
 
 ### Ratings
-- A tournament's rating type (global, 1v1, 2v2, 3v3, 4v4, ranked-change, or none) is set at creation.
+- A tournament's rating type (global, 1v1, 2v2, 3v3, 4v4, RC Rating, or none) is set at creation.
+- **RC Rating** (`rc`): the highest of the player's 2v2, 3v3, 4v4 and Global ratings (1v1 is left out). If that board has fewer than 300 games, the next-highest boards are blended in, weighted by the games taken from each, until 300 games are covered. Global counts in full (decision 119: it used to count 50 less).
 - For a rated tournament with FAF login on, the player's rating is fetched from FAF automatically at signup - the player never types it. An optional rating date pulls each player's rating as of that date rather than "now"; the date is editable on the Admin tab and shown to players.
 - Only an unrated tournament (`none`) asks players to enter a rating manually. This applies to normal signups and to late signups via the late-signup link.
 
