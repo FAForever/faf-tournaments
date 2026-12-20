@@ -572,10 +572,12 @@ function vetoLinkHTML(m) {
 // popup, the popup kept showing the old step with every button disabled, and the opponent's
 // moves never appeared. `refreshLiveVetoes` redraws it from the latest data after every refresh
 // and poll (redrawInPlace), and the poll keeps running while such a popup is open.
-function renderVetoInto(el, m, emptyHtml) {
+function renderVetoInto(el, m, emptyHtml, opts) {
   if (!el || !m) return;
   el.dataset.vetoLive = m.id;
-  el.innerHTML = vetoHTML(m) || emptyHtml || '';
+  // the details popup lists the games played itself, so its veto card leaves out who won them
+  if (opts && opts.noWinners) el.dataset.vetoNoWin = '1';
+  el.innerHTML = vetoHTML(m, { noWinners: el.dataset.vetoNoWin === '1' }) || emptyHtml || '';
   wireVeto(el, m);
   wireFactionVeto(el);
 }
@@ -1622,7 +1624,7 @@ function factionAllDone(m) {
 // Card body when the tournament runs faction vetoes WITHOUT map vetoes: the series' game slots
 // are listed as plain "1st map / 2nd map / ..." labels (no map is being chosen here) so the
 // faction column has a row to sit beside.
-function factionOnlyHTML(m) {
+function factionOnlyHTML(m, opts) {
   const n = m.bo || 1;
   const rows = [];
   for (let g = 1; g <= n; g++) rows.push({ game: g });
@@ -1637,7 +1639,7 @@ function factionOnlyHTML(m) {
         + ' tab (the round\u2019s map pools, change), and this match gets its map veto.</div>';
     }
   }
-  h += vetoGamesTableHTML(m, rows);
+  h += vetoGamesTableHTML(m, rows, opts);
   h += '</div>';
   return h;
 }
@@ -1657,12 +1659,59 @@ function vgtThumbHTML(id) {
 // row lines up however long its map's name is. A faction choice still open spans both team
 // columns, and the table is as wide as it needs to be, so that choice gets room for its four
 // buttons on one line instead of the leftovers next to a wide map column.
+// ---- per-game results (decision 122) ----
+// The maps a series is meant to be played on, by game: the veto's picks and its decider; without a
+// veto, the maps pinned to its round. A game not known yet is left empty.
+function plannedGameMaps(m) {
+  const v = m && m.veto;
+  if (v && ((v.picks || []).length || v.decider)) {
+    const out = [];
+    for (const g of (v.picks || []).concat(v.decider ? [v.decider] : [])) if (g && g.map && g.game >= 1) out[g.game - 1] = g.map;
+    return out;
+  }
+  return mapsFor(m.bracket, m.round).slice();
+}
+// The maps a game can be reported on: the planned ones first, then the rest of the match's pool;
+// with neither (or for whoever prepares the maps), every map of the tournament. Never a hidden one.
+function gameMapChoices(m) {
+  const seen = {}, out = [];
+  const add = id => { if (!id || seen[id]) return; const mp = mapObj(id); if (!mp || mp.masked) return; seen[id] = 1; out.push(id); };
+  plannedGameMaps(m).forEach(add);
+  const pool = (T.veto && T.veto.enabled) ? matchPoolT(m) : null;
+  if (pool) (pool.mapIds || []).forEach(add);
+  if (!out.length || viewerCanMaps()) (T.mapDb || []).forEach(x => add(x.id));
+  return out;
+}
+// A series' games as reported: number, map, winner (or a draw), replay.
+function gamesTableHTML(m, games) {
+  const hasMap = games.some(g => g.map);
+  const head = '<thead><tr><th class="gt-n">Game</th>' + (hasMap ? '<th>Map</th>' : '') + '<th>Winner</th><th>Replay</th></tr></thead>';
+  const body = games.map(g => '<tr' + (g.winner ? '' : ' class="gt-draw"') + '><td class="gt-n">' + esc(String(g.n || '')) + '</td>'
+    + (hasMap ? '<td>' + (g.map ? mapNameLink(g.map) : '<span class="muted">-</span>') + '</td>' : '')
+    + '<td>' + (g.winner ? '<span class="gt-win">' + esc(bracketLabel(g.winner)) + '</span>' : '<span class="muted">Draw</span>') + '</td>'
+    + '<td class="gt-rep">' + (g.replay ? replayLink(g.replay) : '<span class="muted">-</span>') + '</td></tr>').join('');
+  return '<table class="gtable">' + head + '<tbody>' + body + '</tbody></table>';
+}
+// Who won the veto's game `no` (its replays after draws included), for the games table.
+function vetoGameResultHTML(m, no, plannedMap) {
+  const gs = (m.games || []).filter(g => g.n === no);
+  if (!gs.length) return '<span class="muted">-</span>';
+  const won = gs.find(g => g.winner);
+  const draws = gs.filter(g => !g.winner).length;
+  const played = (won || gs[gs.length - 1]).map;
+  return (won ? '<span class="gt-win">' + esc(bracketLabel(won.winner)) + '</span>' : '<span class="muted">Draw</span>')
+    + (won && draws ? ' <span class="muted small">after ' + (draws === 1 ? 'a draw' : draws + ' draws') + '</span>' : '')
+    + (played && plannedMap && played !== plannedMap ? '<div class="muted small">played on ' + esc(mapName(played)) + '</div>' : '');
+}
+
 function vetoGamesTableHTML(m, rows, opts) {
   const hasMap = rows.some(r => r.map);
+  // each game's winner, once games are reported game by game (decision 122)
+  const hasWin = Array.isArray(m.games) && m.games.length > 0 && !(opts && opts.noWinners);
   // `factions: false` while the map veto runs: the faction columns come after it (decision 55)
   const fv = !!(m.fveto && m.fveto.games) && !(opts && opts.factions === false);
   const teamTh = tid => '<th class="vgt-f" title="' + esc(teamName(tid) || '') + '">' + esc(bracketLabel(tid) || '') + '</th>';
-  const head = '<thead><tr><th class="vgt-n">Game</th>' + (hasMap ? '<th class="vgt-map">Map</th>' : '') + (fv ? teamTh(m.team1) + teamTh(m.team2) : '') + '</tr></thead>';
+  const head = '<thead><tr><th class="vgt-n">Game</th>' + (hasMap ? '<th class="vgt-map">Map</th>' : '') + (fv ? teamTh(m.team1) + teamTh(m.team2) : '') + (hasWin ? '<th class="vgt-w">Winner</th>' : '') + '</tr></thead>';
   const body = rows.map(r => {
     let f = '';
     if (fv) {
@@ -1676,7 +1725,7 @@ function vetoGamesTableHTML(m, rows, opts) {
     }
     const map = hasMap ? '<td class="vgt-map"><div class="vgt-mapcell">' + (r.map ? vgtThumbHTML(r.map) + mapChip(r.map, 'play') : '')
       + (r.decider ? '<span class="vg-dec">decider</span>' : '') + '</div></td>' : '';
-    return '<tr><td class="vgt-n">' + r.game + '</td>' + map + f + '</tr>';
+    return '<tr><td class="vgt-n">' + r.game + '</td>' + map + f + (hasWin ? '<td class="vgt-w">' + vetoGameResultHTML(m, r.game, r.map) + '</td>' : '') + '</tr>';
   }).join('');
   return '<table class="vgt">' + head + '<tbody>' + body + '</tbody></table>';
 }
@@ -1715,8 +1764,8 @@ function vetoRollHTML(m) {
   return h + '</div>';
 }
 
-function vetoHTML(m) {
-  if (!m.veto) return m.fveto ? factionOnlyHTML(m) : '';
+function vetoHTML(m, opts) {
+  if (!m.veto) return m.fveto ? factionOnlyHTML(m, opts) : '';
   const v = m.veto;
   // Treat a veto on a finished match as closed even if older stored data says otherwise - the
   // result is in, so nobody can ban or pick any more.
@@ -1769,7 +1818,7 @@ function vetoHTML(m) {
 
   if (v.done) {
     h += '<div class="veto-head">Maps</div>';
-    h += vetoGamesTableHTML(m, games.map(g => ({ game: g.game, map: g.map, decider: g === v.decider })));
+    h += vetoGamesTableHTML(m, games.map(g => ({ game: g.game, map: g.map, decider: g === v.decider })), opts);
     h += vetoLogHTML(v);
     h += '</div>';
     return h;
@@ -4145,7 +4194,10 @@ function showMatchDetails(m) {
     </div>`;
   };
   // Replays belong here too: casters and players open Details far more often than the bracket.
-  const replayBlock = (!masked && ((m.replayIds && m.replayIds.length) || (m.drawReplayIds && m.drawReplayIds.length)))
+  // Reported game by game, each game with its map and winner (decision 122).
+  const replayBlock = (!masked && Array.isArray(m.games) && m.games.length)
+    ? '<div class="md-games"><div class="veto-head">Games</div>' + gamesTableHTML(m, m.games) + '</div>'
+    : (!masked && ((m.replayIds && m.replayIds.length) || (m.drawReplayIds && m.drawReplayIds.length)))
     ? '<div class="md-replays"><span class="muted small">Replays</span> '
       + ((m.replayIds && m.replayIds.length) ? m.replayIds.map(replayLink).join(', ') : '')
       + ((m.drawReplayIds && m.drawReplayIds.length)
@@ -4199,7 +4251,7 @@ function showMatchDetails(m) {
     </div>`, root => {
     // ban/pick history, hidden while masked so a caster doesn't spoil the maps
     const vh = root.querySelector('#mdVeto');
-    if ((m.veto || m.fveto) && !masked) renderVetoInto(vh, m, '');
+    if ((m.veto || m.fveto) && !masked) renderVetoInto(vh, m, '', { noWinners: Array.isArray(m.games) && m.games.length > 0 });
     else if ((m.veto || m.fveto) && masked) vh.innerHTML = '<div class="muted small" style="margin-top:10px">Veto hidden by streamer mode.</div>';
     root.querySelectorAll('[data-teamid]').forEach(n => n.onclick = (e) => {
       e.preventDefault(); closeModal(); showTeamPopup(n.dataset.teamid);

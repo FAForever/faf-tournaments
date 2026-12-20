@@ -8,8 +8,199 @@ function reportScore(matchId) {
   return reportScorePlayer(m);
 }
 
+// ---- per-game results (decision 122) ----
+// The game rows of a report, drawn into `host`: each game's map (the one planned for that game
+// preselected), its winner or a draw, and its replay ID. o: { s1, s2, base } the score before these
+// games and how many games were decided by then, `rows` to start with ({ map, w: 't1' | 't2' |
+// 'draw', replay }), `min` rows that must stay, `replayOptional`. A draw keeps the game's number and
+// its map, for the game played again. The series ends with its deciding game: rows after it go.
+function gameRowsUI(host, m, o) {
+  const maxW = Math.ceil((m.bo || 1) / 2);
+  const planned = plannedGameMaps(m);
+  const choices = gameMapChoices(m);
+  const rows = (o.rows || []).map(r => Object.assign({ map: '', w: '', replay: '' }, r));
+  const tally = () => {
+    let s1 = o.s1, s2 = o.s2, n = o.base, cut = -1;
+    const nums = [];
+    rows.forEach((r, i) => {
+      nums.push(n + 1);
+      if (r.w === 't1') { s1++; n++; } else if (r.w === 't2') { s2++; n++; }
+      if (cut < 0 && (s1 >= maxW || s2 >= maxW)) cut = i;
+    });
+    return { s1, s2, nums, next: n + 1, over: s1 >= maxW || s2 >= maxW, cut };
+  };
+  const newRow = () => {
+    const t = tally(), last = rows[rows.length - 1];
+    rows.push({ map: (last && last.w === 'draw') ? last.map : (planned[t.next - 1] || ''), w: '', replay: '' });
+  };
+  if (!rows.length && !o.empty) newRow();
+  const label = w => w === 't1' ? bracketLabel(m.team1) : w === 't2' ? bracketLabel(m.team2) : 'Draw';
+  const draw = () => {
+    const t = tally();
+    host.innerHTML = '<div class="gr-list">' + rows.map((r, i) => '<div class="gr-row" data-i="' + i + '">'
+      + '<div class="gr-n">Game ' + t.nums[i] + (i > 0 && rows[i - 1].w === 'draw' ? '<span class="muted small"> again</span>' : '') + '</div>'
+      + (choices.length ? '<select class="gr-map"><option value="">Map\u2026</option>' + choices.map(id => '<option value="' + esc(id) + '"' + (id === r.map ? ' selected' : '') + '>' + esc(mapName(id)) + '</option>').join('') + '</select>' : '')
+      + '<div class="gr-win">' + ['t1', 't2', 'draw'].map(k => '<button type="button" class="btn small ' + (r.w === k ? (k === 'draw' ? 'amber' : 'primary') : 'ghost') + '" data-w="' + k + '">' + esc(label(k)) + '</button>').join('') + '</div>'
+      + '<input type="text" class="gr-rep" inputmode="numeric" maxlength="24" autocomplete="off" placeholder="Replay ID' + (o.replayOptional ? ' (optional)' : '') + '" value="' + esc(r.replay || '') + '">'
+      + '</div>').join('') + (rows.length ? '' : '<p class="muted small" style="margin:6px 0">No games: a result without games, such as a forfeit.</p>') + '</div>'
+      + '<div class="gr-tools"><button type="button" class="btn ghost small" data-gr="add"' + (t.over ? ' disabled' : '') + '>+ Another game</button>'
+      + (rows.length > (o.min || 0) ? '<button type="button" class="btn ghost small" data-gr="del">Remove the last</button>' : '') + '</div>'
+      + '<div class="gr-score">Score: <strong>' + esc(bracketLabel(m.team1)) + ' ' + t.s1 + ' \u2013 ' + t.s2 + ' ' + esc(bracketLabel(m.team2)) + '</strong>'
+      + (t.over ? ' <span class="muted small">(the series is decided)</span>' : '') + '</div>';
+    if (o.onChange) o.onChange(t);
+  };
+  host.addEventListener('click', e => {
+    const wb = e.target.closest('[data-w]');
+    if (wb && host.contains(wb)) {
+      const i = Number(wb.closest('.gr-row').dataset.i);
+      rows[i].w = wb.dataset.w;
+      // a game after the one that decided the series cannot have been played
+      const t = tally();
+      if (t.cut >= 0 && rows.length > t.cut + 1) rows.splice(t.cut + 1);
+      draw();
+      return;
+    }
+    const tb = e.target.closest('[data-gr]');
+    if (tb && host.contains(tb)) {
+      if (tb.dataset.gr === 'add' && !tally().over) newRow();
+      if (tb.dataset.gr === 'del' && rows.length > (o.min || 0)) rows.pop();
+      draw();
+    }
+  });
+  host.addEventListener('change', e => {
+    if (!e.target.classList.contains('gr-map')) return;
+    rows[Number(e.target.closest('.gr-row').dataset.i)].map = e.target.value;
+  });
+  host.addEventListener('input', e => {
+    if (!e.target.classList.contains('gr-rep')) return;
+    const v = e.target.value.replace(/\D/g, '');
+    if (v !== e.target.value) e.target.value = v;
+    rows[Number(e.target.closest('.gr-row').dataset.i)].replay = v;
+  });
+  draw();
+  return {
+    problem() {
+      const t = tally();
+      for (let i = 0; i < rows.length; i++) {
+        const r = rows[i];
+        if (!r.w) return 'Choose who won game ' + t.nums[i] + ' (or a draw)';
+        if (choices.length && !r.map && !o.mapOptional) return 'Choose the map of game ' + t.nums[i];
+        if (!o.replayOptional && r.w !== 'draw' && !r.replay) return 'Give the replay ID of game ' + t.nums[i];
+      }
+      return null;
+    },
+    games: () => rows.map(r => ({ map: r.map || null, winner: r.w === 'draw' ? 'draw' : (r.w === 't1' ? m.team1 : m.team2), replay: r.replay || '' })),
+    score: () => { const t = tally(); return { s1: t.s1, s2: t.s2 }; },
+    count: () => rows.length
+  };
+}
+// stored games as editor rows
+function gameRowsOf(m, games) {
+  return (games || []).map(g => ({ map: g.map || '', w: g.winner === m.team1 ? 't1' : g.winner === m.team2 ? 't2' : 'draw', replay: g.replay || '' }));
+}
+
+// organizer: the games of the series, which replace what is stored; the score follows them (decision 122)
+function reportGamesAdmin(m) {
+  const maxW = Math.ceil(m.bo / 2);
+  const pr = m.pendingReport;
+  const done = Array.isArray(m.games) ? m.games : [];
+  const noGamesYet = !done.length && ((m.score1 > (m.hcap ? 1 : 0)) || m.score2 > 0);
+  const maps = mapsFor(m.bracket, m.round);
+  modal(`
+    <h3>Report games \u2014 ${esc(roundLabel(m))}</h3>
+    <p class="muted small">Best of ${m.bo} \u2014 first to ${maxW}.${m.hcap ? ' Upper bracket finalist starts 1-0 up.' : ''} Every game with its map, its winner or a draw, and its replay; the score is counted from them. Organizer report: applies immediately and overrides player submissions.</p>
+    ${pr ? '<div class="gr-pending"><p class="warn small" style="margin:0 0 6px">Pending player submission by ' + esc(pr.byName || '') + ': ' + pr.score1 + '\u2013' + pr.score2 + ' <button class="btn primary small" id="rAccept">Accept it</button> <button class="btn ghost small" id="rReject">Reject it</button></p>'
+      + (Array.isArray(pr.games) && pr.games.length ? gamesTableHTML(m, pr.games) : '') + '</div>' : ''}
+    ${noGamesYet ? '<p class="warn small">This result (' + m.score1 + '\u2013' + m.score2 + ') was saved without its games. Saving here sets the score to what the games below add up to.</p>' : ''}
+    ${maps.length ? '<div class="mapblock"><div class="mapblock-head"><span>MAP POOL</span></div>' + mapRows(maps) + '</div>' : ''}
+    <div id="grRows"></div>
+    <div class="ff-block">
+      <label>Winner <span class="muted small">(only needed if the games don\u2019t decide it \u2014 e.g. 1\u20131 and someone forfeited)</span></label>
+      <div class="row" style="gap:8px">
+        <button type="button" class="btn ghost small win-pick" data-win="${esc(m.team1)}">${esc(teamName(m.team1))}</button>
+        <button type="button" class="btn ghost small win-pick" data-win="${esc(m.team2)}">${esc(teamName(m.team2))}</button>
+        <button type="button" class="btn ghost small win-pick" data-win="">By the games</button>
+      </div>
+      <label style="margin-top:8px"><input type="checkbox" id="rFfChk"> Mark this result as a forfeit</label>
+    </div>
+    <div class="actions">
+      <button class="btn ghost" id="rCancel">Cancel</button>
+      <button class="btn primary" id="rGo">Save games</button>
+    </div>`, root => {
+    root.querySelector('#rCancel').onclick = closeModal;
+    let chosenWinner = m.winner || '';
+    const paintWin = () => root.querySelectorAll('.win-pick').forEach(b => b.classList.toggle('on', b.dataset.win === chosenWinner));
+    root.querySelectorAll('.win-pick').forEach(b => b.onclick = () => { chosenWinner = b.dataset.win; paintWin(); });
+    paintWin();
+    const ed = gameRowsUI(root.querySelector('#grRows'), m, { s1: m.hcap ? 1 : 0, s2: 0, base: 0, rows: gameRowsOf(m, done), empty: true, min: 0, replayOptional: true, mapOptional: true,
+      // games that decide the series take the picked winner with them (as the score did, decision 95)
+      onChange: t => { const w = t.s1 >= maxW ? m.team1 : t.s2 >= maxW ? m.team2 : ''; if (w && chosenWinner && chosenWinner !== w) { chosenWinner = w; paintWin(); } } });
+    const conf = async (accept) => {
+      try { await api('/api/t/' + T.id + '/report_confirm', { matchId: m.id, accept: accept ? 1 : 0, admin: adminToken(), token: myToken() }); closeModal(); toast(accept ? 'Accepted' : 'Rejected'); await refresh(); }
+      catch (e) { toast(e.message, true); }
+    };
+    const ra = root.querySelector('#rAccept'); if (ra) ra.onclick = () => conf(true);
+    const rr = root.querySelector('#rReject'); if (rr) rr.onclick = () => conf(false);
+    root.querySelector('#rGo').onclick = async () => {
+      const bad = ed.problem();
+      if (bad) return toast(bad, true);
+      const sc = ed.score();
+      try {
+        const ff = root.querySelector('#rFfChk').checked;
+        await api('/api/t/' + T.id + '/report', {
+          matchId: m.id,
+          games: ed.games(),
+          score1: sc.s1,
+          score2: sc.s2,
+          winner: chosenWinner || undefined,
+          forfeit: (ff && chosenWinner) ? (chosenWinner === m.team1 ? m.team2 : m.team1) : undefined,
+          token: myToken()
+        });
+        closeModal();
+        toast('Games saved');
+        await refresh();
+      } catch (e) { toast(e.message, true); }
+    };
+  });
+}
+
+// player: the games played since the confirmed score; the opponent confirms them at once (decision 122)
+function openPlayerGames(m) {
+  const maxW = Math.ceil(m.bo / 2);
+  const c1 = (m.score1 != null && m.score1 >= 0) ? m.score1 : (m.hcap ? 1 : 0);
+  const c2 = (m.score2 != null && m.score2 >= 0) ? m.score2 : 0;
+  const base = Math.max(0, c1 - (m.hcap ? 1 : 0) + c2);
+  const done = Array.isArray(m.games) ? m.games : [];
+  const maps = mapsFor(m.bracket, m.round);
+  modal(`
+    <h3>Submit games \u2014 ${esc(roundLabel(m))}</h3>
+    <p class="muted small">Best of ${m.bo} \u2014 first to ${maxW}.${m.hcap ? ' ' + esc(teamName(m.team1)) + ' starts 1-0 up.' : ''}${(c1 || c2) ? ' Confirmed so far: <strong>' + c1 + ' \u2013 ' + c2 + '</strong>.' : ''}
+    Add the games played${done.length ? ' since' : ''}, in order: the map, who won (or a draw) and the replay ID. Send one game or the whole series at once: your opponent confirms them together.</p>
+    ${maps.length ? '<div class="mapblock"><div class="mapblock-head"><span>MAP POOL</span></div>' + mapRows(maps) + '</div>' : ''}
+    ${done.length ? '<div class="gr-done"><div class="muted small">Confirmed</div>' + gamesTableHTML(m, done) + '</div>' : ''}
+    <div id="grRows"></div>
+    <div class="actions">
+      <button class="btn ghost" id="psCancel">Cancel</button>
+      <button class="btn primary" id="psGo">Submit for confirmation</button>
+    </div>`, root => {
+    const ed = gameRowsUI(root.querySelector('#grRows'), m, { s1: c1, s2: c2, base, min: 1 });
+    root.querySelector('#psCancel').onclick = closeModal;
+    root.querySelector('#psGo').onclick = async () => {
+      const bad = ed.problem();
+      if (bad) return toast(bad, true);
+      try {
+        await api('/api/t/' + T.id + '/report_submit', { matchId: m.id, games: ed.games(), token: myToken() });
+        closeModal();
+        toast('Submitted \u2014 waiting for the opponent to confirm');
+        await refresh();
+      } catch (e) { toast(e.message, true); }
+    };
+  });
+}
+
 // organizer: direct report (overrides anything, clears pending submissions)
 function reportScoreAdmin(m) {
+  if (T.gameResults) return reportGamesAdmin(m);
   const maxW = Math.ceil(m.bo / 2);
   const maps = mapsFor(m.bracket, m.round);
   const pr = m.pendingReport;
@@ -101,7 +292,27 @@ function reportScorePlayer(m) {
   const mine = myMatchTeam(m);
   if (!mine) return;
   const pr = m.pendingReport;
+  const prGames = pr && Array.isArray(pr.games) && pr.games.length ? pr.games : null;
   // pending against MY team -> confirm/reject screen
+  if (pr && pr.byTeam !== mine && prGames) {
+    modal(`
+      <h3>Confirm games \u2014 ${esc(roundLabel(m))}</h3>
+      <p><strong>${esc(teamName(pr.byTeam))}</strong> reported ${prGames.length === 1 ? 'this game' : 'these ' + prGames.length + ' games'}:</p>
+      ${gamesTableHTML(m, prGames)}
+      <p style="margin-top:10px">The score would be <strong>${esc(teamName(m.team1))} ${pr.score1} \u2013 ${pr.score2} ${esc(teamName(m.team2))}</strong>. Check every game before you confirm.</p>
+      <div class="actions">
+        <button class="btn ghost" id="rcNo">Reject</button>
+        <button class="btn primary" id="rcYes">Confirm</button>
+      </div>`, root => {
+      const act = async (accept) => {
+        try { await api('/api/t/' + T.id + '/report_confirm', { matchId: m.id, accept: accept ? 1 : 0, token: myToken() }); closeModal(); toast(accept ? 'Confirmed' : 'Rejected'); await refresh(); }
+        catch (e) { toast(e.message, true); }
+      };
+      root.querySelector('#rcYes').onclick = () => act(true);
+      root.querySelector('#rcNo').onclick = () => act(false);
+    });
+    return;
+  }
   if (pr && pr.byTeam !== mine) {
     modal(`
       <h3>Confirm score — ${esc(roundLabel(m))}</h3>
@@ -124,6 +335,7 @@ function reportScorePlayer(m) {
   if (pr) {
     modal(`<h3>Score submitted</h3>
       <p class="muted small">Your team reported <strong>${pr.score1} – ${pr.score2}</strong>. Waiting for the opponent (or an organizer) to confirm. Submitting again replaces it.</p>
+      ${prGames ? gamesTableHTML(m, prGames) : ''}
       <div class="actions"><button class="btn ghost" id="rcClose">Close</button><button class="btn primary" id="rcAgain">Submit a new score</button></div>`, root => {
       root.querySelector('#rcClose').onclick = closeModal;
       root.querySelector('#rcAgain').onclick = () => { closeModal(); openPlayerSubmit(m, mine); };
@@ -134,6 +346,7 @@ function reportScorePlayer(m) {
 }
 
 function openPlayerSubmit(m, mine) {
+  if (T.gameResults) return openPlayerGames(m);
   const maxW = Math.ceil(m.bo / 2);
   const cur1 = m.score1 != null ? m.score1 : (m.hcap ? 1 : 0);
   const cur2 = m.score2 != null ? m.score2 : 0;
@@ -1098,6 +1311,10 @@ async function drawAdmin(el) {
         <input type="checkbox" id="srPlayers"${T.playerReporting ? ' checked' : ''}> Players submit their own scores <span class="muted small">(replay IDs, confirmed by the opponent)</span>
       </label>
       <p class="muted small" style="margin:8px 0 0">When this is off, only organizers enter results. Saved as soon as you tick or untick it.</p>
+      <label style="display:flex;align-items:center;gap:9px;cursor:pointer;text-transform:none;font-family:var(--body);font-size:13px;color:var(--text);margin:14px 0 0">
+        <input type="checkbox" id="srGames"${T.gameResults ? ' checked' : ''}${T.status === 'running' ? ' disabled' : ''}> Report every game <span class="muted small">(its map, its winner or a draw, and its replay; the score is counted from the games)</span>
+      </label>
+      <p class="muted small" style="margin:8px 0 0">${T.status === 'running' ? 'Set before the bracket started, so it stays as it is.' : 'Can be changed until the bracket starts.'}</p>
     </div>`;
   }
 
@@ -1507,6 +1724,15 @@ async function drawAdmin(el) {
       toast(on ? 'Agreed times now wait for an organizer\u2019s OK' : 'Agreed times stand without an OK');
       await refresh();
     } catch (e) { mtOk.checked = !on; toast(e.message, true); }
+  };
+  const srGames = document.getElementById('srGames');
+  if (srGames) srGames.onchange = async () => {
+    const on = srGames.checked;
+    try {
+      await api('/api/t/' + T.id + '/edit_info', { gameResults: on ? 1 : 0, admin: adminToken() });
+      toast(on ? 'Every game is reported with its map and winner' : 'Scores are reported as a score');
+      await refresh();
+    } catch (e) { srGames.checked = !on; toast(e.message, true); }
   };
   const srPlayers = document.getElementById('srPlayers');
   if (srPlayers) srPlayers.onchange = async () => {
