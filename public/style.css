@@ -485,7 +485,7 @@ tbody tr:hover { background: #ffffff05; }
 .invchip.pending { color: var(--amber); border: 1px solid #6b5220; background: #2a2113; }
 .mono.warn { color: #ff6369; }
 .dcpill { display: inline-block; font-family: var(--mono); font-size: 10px; color: var(--amber); border: 1px dashed #6b5220; background: #2a2113; border-radius: 3px; padding: 1px 6px; margin-left: 6px; vertical-align: middle; white-space: nowrap; }
-.replayline { font-family: var(--mono); font-size: 10px; color: var(--muted); margin: 4px 10px 6px; word-break: break-all; }
+.replayline { font-family: var(--mono); font-size: 10px; color: var(--muted); margin: 4px 10px 6px; }
 /* match times (decision 83) */
 .mtime { font-family: var(--mono); font-size: 10.5px; color: var(--muted); padding: 4px 10px 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .mtime[data-mtimego], .qtime.clickable { cursor: pointer; }
@@ -1214,7 +1214,8 @@ body.modal-open .turnbanner { animation: none !important; }
 }
 
 /* replay ids link to the FAF vault */
-.replay-link { color: inherit; text-decoration: underline dotted; }
+/* a replay id never splits across lines: a long list wraps between ids (decision 120) */
+.replay-link { color: inherit; text-decoration: underline dotted; white-space: nowrap; }
 .replay-link:hover { color: var(--amber); text-decoration: underline; }
 /* organizers listed one per row with their discord handle */
 .org-callout-list { display: flex; flex-direction: column; gap: 4px; margin: 6px 0; }
@@ -2108,6 +2109,11 @@ label.cal-toggle {
    Generally its hard to scroll to the sides to see things here"). Below 980px, where the chat is a
    sheet at the bottom, the page column is wider than either limit and min-width keeps it. */
 body.chat-docked .swgrid-panel { max-width: calc(100vw - var(--pin-w) - 78px); }
+/* A Swiss's playoff bracket, on top of its Bracket tab, grows the same way (decision 121, Nuggets: "Why is
+   this squeezed into the middle with a sideways scroll bar? Its supposed to use the site width....").
+   Narrower than the column, it stays as it was. */
+.bsection.wide-stage { width: max-content; min-width: 100%; max-width: calc(100vw - 68px); position: relative; left: 50%; transform: translateX(-50%); }
+body.chat-docked .bsection.wide-stage { max-width: calc(100vw - var(--pin-w) - 78px); }
 .swgrid { overflow-x: auto; overflow-y: hidden; max-width: 100%; padding: 4px 2px 12px; }
 .swgrid-inner { display: flex; gap: 26px; width: max-content; align-items: stretch; }
 .swcol { display: flex; flex-direction: column; width: 232px; flex: 0 0 auto; }

@@ -2464,6 +2464,7 @@ function drawSwissPlayoffs(el, division) {
   el.appendChild(hdr);
   wirePlayoffActions(hdr);
   wireThirdPlaceTools(hdr);
+  const had = new Set(el.querySelectorAll('.bsection'));
   if (T.stage2.type === 'double') {
     const gf = T.matches.find(m => m.bracket === 'gf');
     bracketColumns(el, 'wb', 'Winners bracket', gf, division);
@@ -2471,6 +2472,9 @@ function drawSwissPlayoffs(el, division) {
   } else {
     bracketColumns(el, 'wb', '', null, division);
   }
+  // The playoff bracket may grow past the page column, up to the screen's width, like the Swiss
+  // overview under it (decision 121): it was squeezed into the column with a scrollbar.
+  el.querySelectorAll('.bsection').forEach(s => { if (!had.has(s)) s.classList.add('wide-stage'); });
   const sep = document.createElement('div');
   sep.className = 'division-header';
   sep.innerHTML = '<h2 style="margin:22px 0 10px">' + (division ? nm + 'Swiss stage' : 'Swiss stage') + '</h2>';
