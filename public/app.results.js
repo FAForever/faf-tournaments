@@ -876,7 +876,7 @@ function importWinnersPanelHTML() {
   const ws = T.hofWinners || [];
   const champ = (T.teams || []).find(x => x.id === T.championTeamId);
   return `<div class="panel section hofw-panel"><h2>Winners for the <span class="h2-strong">Hall of Fame</span></h2>
-    <p class="muted small">This tournament was imported from Challonge, which only knows the entries${champ ? ' (the winner: <strong>' + esc(champ.name) + '</strong>)' : ''}, not who played. The Hall of Fame counts only FAF accounts, so add the accounts that won it: each gets a win and an entry. Nobody else from an imported tournament counts.</p>
+    <p class="muted small">This tournament was imported from Challonge, which only knows the entries${champ ? ' (the winner: <strong>' + esc(champ.name) + '</strong>)' : ''}, not who played. The Hall of Fame counts only FAF accounts, so add the accounts that won it here: each gets a win and an entry. To count everyone who played, link the entries to their players' accounts below.</p>
     <div class="hofw-list">${ws.length
       ? ws.map(w => '<span class="hofw-chip">' + esc(w.name) + '<button class="hofw-x" type="button" data-hofwdel="' + esc(w.fafId) + '" title="Remove ' + esc(w.name) + '" aria-label="Remove ' + esc(w.name) + '">&times;</button></span>').join('')
       : '<span class="muted small">No winners added yet.</span>'}</div>
@@ -905,10 +905,182 @@ function wireImportWinners(root) {
   });
 }
 
+// Players linked to their FAF accounts afterwards, for the Hall of Fame (decision 123). A finished
+// tournament from before FAF login, or imported from Challonge, counts nobody: a site admin or a
+// tournament director looks the names up on FAF here, checks what was found and links them. A player
+// gets one account; an imported entry can be a team, so it gets the accounts of all its players.
+let _fafl = { tid: null, names: {}, found: {}, tick: {}, busy: false };   // kept while the Admin tab redraws
+function fafLinkState() {
+  if (_fafl.tid !== T.id) _fafl = { tid: T.id, names: {}, found: {}, tick: {}, busy: false };
+  return _fafl;
+}
+// First guess at the FAF names behind an entry: what the player typed at signup, or the players of an
+// imported entry ("Neytron + LimeZ3_", "Team - A + B", "Lunyshko 2121" with a rating after the name).
+function fafLinkGuess(p) {
+  const raw = String(p.name || '').trim();
+  if (!T.imported) return raw;
+  return raw.replace(/^.*\s-\s+/, '').split(/\s*[+&\/,]\s*/)
+    .map(x => x.trim().replace(/[\s\-:(]+\d{3,4}\)?$/, '').trim())
+    .filter(x => /^[A-Za-z0-9_-]{2,20}$/.test(x)).join(', ');
+}
+function fafLinkNames(v) {
+  const out = [];
+  String(v || '').split(/[,+]/).map(x => x.trim()).filter(Boolean).forEach(x => { if (!out.some(y => y.toLowerCase() === x.toLowerCase())) out.push(x); });
+  return out;
+}
+function fafLinkLinked(p) { return !!(p.fafLinked || (Array.isArray(p.links) && p.links.length)); }
+function fafLinkAccounts(p) { return p.fafLinked ? [p.fafLinked.name || p.name] : (p.links || []).map(x => x.name); }
+// playerId -> what they won: "Winner", or the division's name with divisions
+function fafLinkWinners() {
+  const out = {};
+  const mark = (teamId, label) => {
+    const tm = teamId && (T.teams || []).find(x => x.id === teamId);
+    (tm && tm.playerIds || []).forEach(pid => { out[pid] = label; });
+  };
+  if (divisionsOnT(T)) (T.divisionChampions || []).forEach((id, i) => mark(id, 'Won ' + divisionNameOf(i + 1)));
+  else mark(T.championTeamId, 'Winner');
+  return out;
+}
+function fafLinkStatusHTML(pid) {
+  const f = _fafl.found[pid];
+  if (!f) return '';
+  if (f.err) return '<span class="fafl-bad">' + esc(f.err) + '</span>';
+  if (f.miss.length) return '<span class="fafl-bad">Not on FAF: ' + esc(f.miss.join(', ')) + '</span>';
+  return '<span class="fafl-ok">&#10003; ' + esc(f.ok.join(', ')) + '</span>';
+}
+function fafLinkPanelHTML() {
+  const S = fafLinkState();
+  const won = fafLinkWinners();
+  const all = (T.players || []).filter(p => !p.pending && (!p.fafId || p.fafLinked));
+  const open = all.filter(p => !fafLinkLinked(p))
+    .sort((a, b) => (won[b.id] ? 1 : 0) - (won[a.id] ? 1 : 0) || String(a.name || '').localeCompare(String(b.name || '')));
+  const done = all.filter(fafLinkLinked).sort((a, b) => String(a.name || '').localeCompare(String(b.name || '')));
+  open.forEach(p => { if (S.names[p.id] == null) S.names[p.id] = fafLinkGuess(p); });
+  const ticked = open.filter(p => S.tick[p.id]).length;
+  const intro = T.imported
+    ? 'Challonge only knows the entries, so nobody from this tournament counts in the Hall of Fame. Put the FAF names of each entry\'s players in its box (commas between the players of a team), look them up, untick anyone who isn\'t the right player, and link the rest: each account then counts as entered, and the winners get a win.'
+    : 'These players signed up by name, before FAF login, so the Hall of Fame counts none of them. Look their names up on FAF, untick anyone who isn\'t the right player, and link the rest: each then counts as entered, and the winners get a win.';
+  return `<div class="panel section fafl-panel"><h2>FAF accounts for the <span class="h2-strong">Hall of Fame</span></h2>
+    <p class="muted small">${intro}</p>
+    ${open.length ? `<div class="fafl-bar">
+      <button class="btn small" id="faflLook" type="button"${S.busy ? ' disabled' : ''}>Look up on FAF</button>
+      <button class="btn small" id="faflSave" type="button"${S.busy || !ticked ? ' disabled' : ''}>Link the ticked ones (${ticked})</button>
+      <span class="muted small" id="faflNote">${esc(S.note || '')}</span></div>
+    <div class="fafl-wrap"><table class="fafl-table"><thead><tr>
+      <th class="fafl-c"><input type="checkbox" id="faflAll" aria-label="Tick all"${ticked && ticked === open.length ? ' checked' : ''}></th>
+      <th>${T.imported ? 'Entry' : 'Player'}</th><th>FAF name${T.imported ? 's' : ''}</th><th>On FAF</th></tr></thead><tbody>
+      ${open.map(p => `<tr data-faflrow="${esc(p.id)}">
+        <td class="fafl-c"><input type="checkbox" data-fafltick="${esc(p.id)}"${S.tick[p.id] ? ' checked' : ''} aria-label="Link ${esc(p.name)}"></td>
+        <td class="fafl-entry">${esc(p.name)}${won[p.id] ? ' <span class="fafl-won">' + esc(won[p.id]) + '</span>' : ''}</td>
+        <td><input type="text" data-faflname="${esc(p.id)}" value="${esc(S.names[p.id] || '')}" maxlength="${T.imported ? 200 : 40}" placeholder="${T.imported ? 'Name, Name' : 'FAF name'}" autocomplete="off" spellcheck="false" aria-label="FAF name${T.imported ? 's' : ''} for ${esc(p.name)}"></td>
+        <td class="fafl-found" data-faflfound="${esc(p.id)}">${fafLinkStatusHTML(p.id)}</td></tr>`).join('')}
+    </tbody></table></div>` : '<p class="muted small">Everyone here is linked.</p>'}
+    ${done.length ? `<h3 class="fafl-h3">Linked (${done.length})</h3><div class="hofw-list">${done.map(p =>
+      '<span class="hofw-chip">' + esc(p.name) + ' <span class="muted">=</span> ' + esc(fafLinkAccounts(p).join(' + '))
+      + (won[p.id] ? ' <span class="fafl-won">' + esc(won[p.id]) + '</span>' : '')
+      + '<button class="hofw-x" type="button" data-faflun="' + esc(p.id) + '" title="Unlink ' + esc(p.name) + '" aria-label="Unlink ' + esc(p.name) + '">&times;</button></span>').join('')}</div>` : ''}
+  </div>`;
+}
+function wireFafLink(root) {
+  const box = root.querySelector('.fafl-panel');
+  if (!box) return;
+  const S = fafLinkState();
+  const redraw = () => {
+    const cur = root.querySelector('.fafl-panel');
+    if (!cur) return;
+    const tmp = document.createElement('div');
+    tmp.innerHTML = fafLinkPanelHTML();
+    cur.replaceWith(tmp.firstElementChild);
+    wireFafLink(root);
+  };
+  const rows = () => Array.from(box.querySelectorAll('[data-faflrow]')).map(tr => tr.dataset.faflrow);
+  const count = () => {
+    const n = rows().filter(id => S.tick[id]).length;
+    const sv = box.querySelector('#faflSave');
+    if (sv) { sv.textContent = 'Link the ticked ones (' + n + ')'; sv.disabled = S.busy || !n; }
+    const al = box.querySelector('#faflAll');
+    if (al) al.checked = !!n && n === rows().length;
+  };
+  box.querySelectorAll('[data-faflname]').forEach(inp => inp.oninput = () => {
+    const id = inp.dataset.faflname;
+    S.names[id] = inp.value;
+    delete S.found[id];
+    const cell = box.querySelector('[data-faflfound="' + id + '"]');
+    if (cell) cell.innerHTML = '';
+  });
+  box.querySelectorAll('[data-fafltick]').forEach(cb => cb.onchange = () => { S.tick[cb.dataset.fafltick] = cb.checked; count(); });
+  const al = box.querySelector('#faflAll');
+  if (al) al.onchange = () => {
+    rows().forEach(id => { S.tick[id] = al.checked; });
+    box.querySelectorAll('[data-fafltick]').forEach(cb => { cb.checked = al.checked; });
+    count();
+  };
+  const look = box.querySelector('#faflLook');
+  if (look) look.onclick = async () => {
+    const ids = rows();
+    const want = [];
+    ids.forEach(id => fafLinkNames(S.names[id]).forEach(n => { if (!want.some(x => x.toLowerCase() === n.toLowerCase())) want.push(n); }));
+    if (!want.length) return toast('Put a FAF name in a box first', true);
+    S.busy = true; S.note = 'Looking up ' + want.length + ' name' + (want.length === 1 ? '' : 's') + ' on FAF...'; redraw();
+    const got = {};
+    try {
+      for (let i = 0; i < want.length; i += 60) {
+        const r = await api('/api/t/' + T.id + '/faf_link_lookup', { names: want.slice(i, i + 60) });
+        (r.results || []).forEach(x => { got[String(x.q).toLowerCase()] = x; });
+      }
+    } catch (e) { S.busy = false; S.note = ''; redraw(); return toast(e.message, true); }
+    let ready = 0;
+    ids.forEach(id => {
+      const names = fafLinkNames(S.names[id]);
+      if (!names.length) { delete S.found[id]; S.tick[id] = false; return; }
+      const f = { ok: [], miss: [], err: '' };
+      names.forEach(n => {
+        const x = got[n.toLowerCase()];
+        if (!x) return;
+        if (x.error) f.err = x.error;
+        else if (x.missing) f.miss.push(n);
+        else if (!f.ok.includes(x.name)) f.ok.push(x.name);
+      });
+      S.found[id] = f;
+      S.tick[id] = !f.err && !f.miss.length && f.ok.length > 0;
+      if (S.tick[id]) ready++;
+    });
+    S.busy = false;
+    S.note = 'Found ' + ready + ' of ' + ids.length + '. Check them, then link the ticked ones.';
+    redraw();
+  };
+  const save = box.querySelector('#faflSave');
+  if (save) save.onclick = async () => {
+    const links = rows().filter(id => S.tick[id]).map(id => ({ playerId: id, names: fafLinkNames(S.names[id]) }));
+    const empty = links.filter(l => !l.names.length);
+    if (empty.length) return toast('A ticked row has no FAF name', true);
+    if (!links.length) return;
+    S.busy = true; S.note = 'Linking...'; redraw();
+    try {
+      const r = await api('/api/t/' + T.id + '/faf_link_save', { links });
+      (r.failed || []).forEach(f => { S.found[f.playerId] = { ok: [], miss: [], err: f.error }; S.tick[f.playerId] = false; });
+      links.forEach(l => { if (!(r.failed || []).some(f => f.playerId === l.playerId)) { delete S.tick[l.playerId]; delete S.found[l.playerId]; delete S.names[l.playerId]; } });
+      S.note = (r.failed || []).length ? (r.failed.length + ' could not be linked - see the red notes') : '';
+      toast((r.saved || 0) + ' linked - they count in the Hall of Fame now');
+    } catch (e) { S.note = ''; toast(e.message, true); }
+    S.busy = false;
+    await refresh();
+  };
+  box.querySelectorAll('[data-faflun]').forEach(b => b.onclick = async () => {
+    const p = (T.players || []).find(x => x.id === b.dataset.faflun);
+    if (!p || !confirm('Unlink ' + p.name + ' from ' + fafLinkAccounts(p).join(' + ') + '? They stop counting in the Hall of Fame for this tournament.')) return;
+    try { await api('/api/t/' + T.id + '/faf_link_remove', { playerId: p.id }); toast('Unlinked'); await refresh(); }
+    catch (e) { toast(e.message, true); }
+  });
+}
+
 async function drawAdmin(el) {
-  // a tournament director on an imported tournament: only its winners (decision 60)
-  if (T.imported && !viewerIsOrganizer()) {
-    if (T.viewer && T.viewer.hofWinners) { el.innerHTML = importWinnersPanelHTML(); wireImportWinners(el); }
+  // A site admin or tournament director who doesn't organize this one: the imported tournament's
+  // winners (decision 60) and the FAF accounts of a finished tournament's players (decision 123).
+  if (!viewerIsOrganizer() && (T.imported || (T.viewer && T.viewer.fafLink))) {
+    const v = T.viewer || {};
+    const html = (T.imported && v.hofWinners ? importWinnersPanelHTML() : '') + (v.fafLink ? fafLinkPanelHTML() : '');
+    if (html) { el.innerHTML = html; wireImportWinners(el); wireFafLink(el); }
     else el.innerHTML = '<div class="panel"><div class="empty">Organizer rights required.</div></div>';
     return;
   }
@@ -1614,8 +1786,9 @@ async function drawAdmin(el) {
   // a proposal's TD (decision 59): what its proposer asked to keep, above the Format panels
   panel.proposalLock = typeof proposalLockNoticeHTML === 'function' ? (proposalLockNoticeHTML('format') + proposalLockNoticeHTML('maps', true)) : '';
   panel.hofWinners = (T.imported && T.viewer && T.viewer.hofWinners) ? importWinnersPanelHTML() : '';
+  panel.fafLink = (T.viewer && T.viewer.fafLink) ? fafLinkPanelHTML() : '';
   const order = {
-    info: ['share', 'publishing', 'hofWinners', 'details', 'setup', 'rewards', 'sponsors', 'streams', 'images', 'cards', 'discord', 'series', 'category', 'danger'],
+    info: ['share', 'publishing', 'hofWinners', 'fafLink', 'details', 'setup', 'rewards', 'sponsors', 'streams', 'images', 'cards', 'discord', 'series', 'category', 'danger'],
     format: ['proposalLock', 'format', 'seeding', 'playoffs', 'endEarly', 'ended', 'reporting', 'times', 'vetoes', 'fvetoes', 'notes'],
     signups: ['signups', 'rating', 'qualifiers'],
     people: ['organizers', 'casters', 'bans', 'mutes', 'names']
@@ -1632,6 +1805,7 @@ async function drawAdmin(el) {
   el.querySelectorAll('[data-asub]').forEach(b => b.onclick = () => adminShowSub(b.dataset.asub));
   wirePlayoffSetup();
   wireImportWinners(el);
+  wireFafLink(el);
   if (typeof wirePcardsAdmin === 'function') wirePcardsAdmin(el);
   if (typeof wireDchatAdmin === 'function') wireDchatAdmin(el);
 
@@ -3102,13 +3276,35 @@ async function loadHall(q, page) {
   // the tournaments a player won, on the Wins number
   const wonTitle = p => (p.won && p.won.length) ? ' title="Won: ' + esc(p.won.map(w => w.name).join(', ')) + '"' : '';
   body.innerHTML = count + '<table><thead><tr><th>#</th><th>Player</th><th>Wins</th><th>Entered</th></tr></thead><tbody>' +
-    players.map(p => `<tr><td class="muted">${p.rank}</td><td>${esc(p.name)}</td><td class="mono"${wonTitle(p)}>${p.wins}</td><td class="mono muted">${p.entered}</td></tr>`).join('') +
+    players.map((p, i) => `<tr><td class="muted">${p.rank}</td><td><button type="button" class="hof-name" data-hofp="${i}" title="${esc('The tournaments ' + p.name + ' won')}">${esc(p.name)}</button></td><td class="mono"${wonTitle(p)}>${p.wins}</td><td class="mono muted">${p.entered}</td></tr>`).join('') +
     '</tbody></table>' + pager +
-    '<p class="muted small hof-note">Players with a FAF account: a win for every player on the winning team (1v1 or team), and an entry for everyone who played. ' +
-    'Hover a Wins number for the tournaments. An imported (Challonge) tournament counts only the winners a site admin or tournament director added to it.</p>';
+    '<p class="muted small hof-note">Players with a FAF account: a win for every player on the winning team (1v1 or team), and with divisions on the winning team of every division, and an entry for everyone who played. ' +
+    'Click a name for the tournaments they won and who with. Tournaments from before FAF login and imported (Challonge) ones count the players a site admin or tournament director linked to their FAF accounts.</p>';
+  body.querySelectorAll('[data-hofp]').forEach(b => b.onclick = () => { const p = players[parseInt(b.dataset.hofp, 10)]; if (p) hofPlayerModal(p); });
   body.querySelectorAll('[data-hofpage]').forEach(b => b.onclick = () => {
     loadHall(data.q, parseInt(b.dataset.hofpage, 10) || 1);
     try { window.scrollTo(0, 0); } catch (e) {}
+  });
+}
+
+// One player's wins (decision 124, Nuggets: "would be nice if the playernames in the hall of fame are
+// clickable and it shows in which tourneys he won (and potentially with what teammates)"): the
+// tournaments, newest first, each with its date and who won it with them.
+function hofPlayerModal(p) {
+  const and = xs => xs.length > 1 ? xs.slice(0, -1).join(', ') + ' and ' + xs[xs.length - 1] : (xs[0] || '');
+  const wins = (p.won || []).slice().sort((a, b) => String(b.date || '').localeCompare(String(a.date || '')));
+  const list = wins.length ? '<ul class="hof-wins">' + wins.map(w => {
+    const mates = (w.mates || []).filter(Boolean);
+    const withTxt = mates.length ? 'With ' + esc(and(mates)) + (w.team ? ', as <strong>' + esc(w.team) + '</strong>' : '') : '';
+    return '<li><a href="/t/' + encodeURIComponent(w.id) + '">' + esc(w.name) + '</a>'
+      + (w.date && fmtDate(w.date) ? ' <span class="muted small">' + esc(fmtDate(w.date)) + '</span>' : '')
+      + (withTxt ? '<div class="small hof-with">' + withTxt + '</div>' : '') + '</li>';
+  }).join('') + '</ul>' : '<p class="muted">No wins yet.</p>';
+  modal(`<h3>${esc(p.name)}</h3>
+    <p class="muted small">#${p.rank} &middot; ${p.wins} win${p.wins === 1 ? '' : 's'} &middot; ${p.entered} tournament${p.entered === 1 ? '' : 's'} entered</p>
+    ${wins.length ? '<h4 class="hof-h4">Won</h4>' : ''}${list}
+    <div class="actions"><button class="btn ghost" id="hofClose" type="button">Close</button></div>`, root => {
+    root.querySelector('#hofClose').onclick = closeModal;
   });
 }
 

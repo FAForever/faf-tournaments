@@ -1875,6 +1875,15 @@ tr.row-out > td { opacity: .55; }
 .hof-search input { width: 100%; max-width: 420px; }
 .hof-pager { display: flex; align-items: center; justify-content: center; gap: 12px; margin-top: 12px; flex-wrap: wrap; }
 .hof-note { margin: 12px 0 0; }
+/* a player's wins (decision 124) */
+.hof-name { background: none; border: 0; padding: 0; margin: 0; font: inherit; color: inherit; text-align: left; cursor: pointer; overflow-wrap: anywhere; }
+.hof-name:hover, .hof-name:focus-visible { color: var(--amber); text-decoration: underline; }
+.hof-h4 { margin: 12px 0 4px; font-size: 12px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.hof-wins { list-style: none; margin: 0; padding: 0; }
+.hof-wins li { padding: 7px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.hof-wins li:last-child { border-bottom: 0; }
+.hof-with { margin-top: 2px; color: var(--muted); }
+.hof-with strong { color: var(--text); font-weight: 600; }
 /* the winners added to an imported tournament for the Hall of Fame (decision 60) */
 .hofw-list { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 10px; }
 .hofw-chip { display: inline-flex; align-items: center; gap: 6px; padding: 4px 6px 4px 10px; border: 1px solid #FFB44766; border-radius: 4px; background: #FFB4470f; font-size: 13px; overflow-wrap: anywhere; }
@@ -1882,6 +1891,20 @@ tr.row-out > td { opacity: .55; }
 .hofw-x:hover { color: var(--text); }
 .hofw-add { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .hofw-add input { flex: 1 1 200px; min-width: 0; max-width: 320px; }
+/* FAF accounts for the Hall of Fame (decision 123) */
+.fafl-bar { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin: 4px 0 8px; }
+.fafl-wrap { overflow-x: auto; margin-bottom: 6px; }
+.fafl-table { width: 100%; border-collapse: collapse; font-size: 13px; }
+.fafl-table th { padding: 4px 8px; }
+.fafl-table td { padding: 4px 8px; vertical-align: middle; }
+.fafl-table .fafl-c { width: 28px; text-align: center; }
+.fafl-table input[type=text] { width: 100%; min-width: 140px; }
+.fafl-entry { overflow-wrap: anywhere; min-width: 120px; }
+.fafl-found { min-width: 120px; overflow-wrap: anywhere; }
+.fafl-ok { color: var(--green); }
+.fafl-bad { color: var(--red); }
+.fafl-won { display: inline-block; margin-left: 4px; padding: 0 6px; border: 1px solid #FFB44766; border-radius: 3px; color: var(--amber); font-size: 11px; white-space: nowrap; }
+.fafl-h3 { font-size: 13px; margin: 12px 0 4px; }
 
 /* ---------- Predictions ---------- */
 .pred-prize { margin-top: 12px; padding: 10px 14px; border: 1px solid #ffb44766; background: var(--amber-dim); border-radius: 4px; color: var(--text); font-size: 14px; }

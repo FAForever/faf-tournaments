@@ -225,9 +225,9 @@ function homeCard(t) {
     : (eventEta ? '<span class="countchip">Event starts in: ' + esc(eventEta) + '</span>' : '');
   const closeChip = closeEta ? '<span class="countchip countchip-close">Signups close in: ' + esc(closeEta) + '</span>' : '';
   const pill = '<span class="pill ' + statusPillClass(t) + '">' + esc(statusPillLabel(t)) + '</span>';
-  // a multi-day event's badge lists every day with its own start time on hover
+  // a multi-day event's badge lists its days with their start times on hover, days in a row as one line
   const daysTip = eventDaysLabel(t)
-    ? 'This event runs on ' + eventDaysLabel(t) + ':\n' + dayStartList(t).map(s => 'Day ' + s.n + ': ' + (s.iso ? fmtWeekdayDateTime(s.iso) : dayLabelShort(s.day))).join('\n')
+    ? 'This event runs on ' + eventDaysLabel(t) + ':\n' + dayStartLines(t).map(r => r.label + ': ' + r.text).join('\n')
     : '';
   div.innerHTML = `
     <div>
@@ -1787,8 +1787,9 @@ function drawTournament() {
   tabs.push('maps');
   tabs.push('standings');
   if (admin) { tabs.push('admin'); tabs.push('log'); }
-  // a tournament director on an imported tournament: the Admin tab, for its winners only (decision 60)
-  else if (T.imported && T.viewer && T.viewer.hofWinners && !playerViewMode) tabs.push('admin');
+  // a site admin or tournament director who doesn't organize this one: the Admin tab, for an imported
+  // tournament's winners (decision 60) and a finished tournament's FAF accounts (decision 123) only
+  else if (T.viewer && ((T.imported && T.viewer.hofWinners) || T.viewer.fafLink) && !playerViewMode) tabs.push('admin');
   if (!tabs.includes(currentTab)) currentTab = 'overview';
 
   const tabLabel = tb => {
@@ -1971,8 +1972,8 @@ function gameInfoPanel() {
   // nobody has to dig the times out of the description.
   if (eventDaysLabel(T)) {
     const gaps = dayRuns(eventDayList(T)).length > 1;
-    const rows = dayStartList(T).map(s => '<span class="sched-row"><span class="sched-day">Day ' + s.n + '</span> '
-      + esc(s.iso ? fmtWeekdayDateTime(s.iso) : dayLabelShort(s.day)) + '</span>');
+    // days in a row with the same start are one line (decision 125): a month is one line, not 31
+    const rows = dayStartLines(T).map(r => '<span class="sched-row"><span class="sched-day">' + esc(r.label) + '</span> ' + esc(r.text) + '</span>');
     topCells.push(['Schedule', '<strong>' + esc(eventDaysLabel(T)) + '</strong>\n'
       + esc(eventDaysCountLabel(T)) + (gaps ? ' - no play on the days in between' : '')
       + '\n' + rows.join('\n')]);
