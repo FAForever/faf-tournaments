@@ -47,7 +47,7 @@ function setHomeSectionOpen(key, open) {
   try { localStorage.setItem('faf_home_sections', JSON.stringify(saved)); } catch (e) {}
 }
 function homeView() {
-  try { return localStorage.getItem('faf_home_view') === 'calendar' ? 'calendar' : 'list'; } catch (e) { return 'list'; }
+  try { const v = localStorage.getItem('faf_home_view'); return v === 'calendar' || v === 'year' ? v : 'list'; } catch (e) { return 'list'; }
 }
 function setHomeView(v) { try { localStorage.setItem('faf_home_view', v); } catch (e) {} }
 
@@ -138,6 +138,7 @@ function homeBarHTML(list) {
     <div class="hb-views" role="group" aria-label="View">
       <button type="button" class="hb-view${view === 'list' ? ' on' : ''}" data-hview="list">☰ List</button>
       <button type="button" class="hb-view${view === 'calendar' ? ' on' : ''}" data-hview="calendar">\u{1F4C5} Calendar</button>
+      <button type="button" class="hb-view${view === 'year' ? ' on' : ''}" data-hview="year">\u{1F5D3} Year plan</button>
     </div>
     <div class="hb-filters">
       <div class="hb-seg" role="group" aria-label="Category">
@@ -195,6 +196,7 @@ function paintHomeBody() {
   if (!body) return;
   const shown = applyHomeFilter(_homeList);
   if (homeView() === 'calendar' && typeof drawHomeCalendar === 'function') drawHomeCalendar(body, shown);
+  else if (homeView() === 'year' && typeof drawHomeYear === 'function') drawHomeYear(body, shown);
   else drawHomeList(body, shown);
 }
 
@@ -274,35 +276,22 @@ function drawHomeList(body, list) {
   const isDone = t => t.status === 'finished' || !!t.abandoned;
   const isRunning = t => ['draft', 'drafted', 'running'].indexOf(t.status) >= 0 && !t.abandoned;
   const mineRole = t => !!(t.me && (t.me.org || t.me.player || t.me.caster));
-  // My drafts are the ones the viewer is a NAMED organizer of. Everything else a director or a
-  // site admin can see goes under Drafts, which they can fold away.
-  // A proposal (decision 59) is the proposer's draft even after they handed it over, and one
-  // waiting for the TD team that this director could decide on has a section of its own.
-  const toDecide = t => isDraft(t) && !!(t.prop && t.prop.s === 'proposed' && t.prop.can);
-  const myDraft = t => isDraft(t) && (!!(t.me && t.me.org) || !!(t.prop && t.prop.mine));
-  const otherDraft = t => isDraft(t) && !myDraft(t) && !toDecide(t);
+  // Every draft the viewer may see is in one table (decision 126): planning a year means dozens of
+  // them, and the old cards newest-made first in two sections (and two more for the ones waiting
+  // for a decision) were hard to find anything in. The table sorts by the planned date; its filters
+  // pick out what needs the viewer (an approval, a proposal to decide), what is theirs, and so on.
   const live = list.filter(t => !isDraft(t));
   const completed = live.filter(isDone).sort((a, b) => tourneyDateMs(b) - tourneyDateMs(a));
-  // Drafts a second account must approve before they go public, that this viewer may decide on.
-  const toApprove = t => isDraft(t) && !!(t.pub && t.pub.can);
+  const drafts = list.filter(isDraft);
+  const needYou = drafts.filter(t => DRAFT_NEEDS_YOU.indexOf(draftState(t)) >= 0).length;
   const sections = [
-    { key: 'proposals', title: 'Proposals waiting for a TD', items: list.filter(toDecide).sort((a, b) => (a.prop.until || 0) - (b.prop.until || 0)),
-      optional: !all.some(toDecide),
-      note: 'Players proposed these for the TD team to run. Open one and read it, then take it over or decline it with what is missing. Each goes back to its proposer if nobody decides in time.' },
-    { key: 'approvals', title: 'Waiting for your approval', items: list.filter(toApprove).sort((a, b) => (a.pub.at || 0) - (b.pub.at || 0)),
-      optional: !all.some(toApprove),
-      note: 'Organizers requested to publish these. Open one, read what players will see, then approve or reject it on its page. You can never approve what you requested or wrote yourself.' },
+    { key: 'drafts', title: 'Drafts', items: drafts, optional: !all.some(isDraft), flag: needYou ? needYou + ' need' + (needYou === 1 ? 's' : '') + ' you' : '',
+      note: approvalsOn()
+        ? 'Not published yet: only their organizers, tournament directors and site admins see drafts. One goes public once a tournament director who did not write it approves it. Click a column to sort by it.'
+        : 'Not published yet: only their organizers and site admins see drafts. Publish one from its page, or schedule a publish date there. Click a column to sort by it.' },
     { key: 'mine', title: 'My tournaments', items: live.filter(t => mineRole(t) && !isDone(t)).sort((a, b) => (isRunning(b) - isRunning(a)) || homeBySoonest(a, b)),
       optional: !all.some(t => !isDraft(t) && mineRole(t) && !isDone(t)),
       note: 'Where you organize, play or cast. Finished ones are under Completed.' },
-    { key: 'mydrafts', title: 'My drafts', items: list.filter(myDraft).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)),
-      optional: !all.some(myDraft),
-      note: approvalsOn()
-        ? 'Not published yet - only you, your co-organizers, tournament directors and site admins can see these. Request publishing on its page: a tournament director who did not write it has to approve it.'
-        : 'Not published yet - only you, your co-organizers and site admins can see these. Publish one from its page, or schedule a publish date there.' },
-    { key: 'drafts', title: 'Drafts', items: list.filter(otherDraft).sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0)),
-      optional: !all.some(otherDraft),
-      note: 'Other organizers’ drafts. You see them as a tournament director or site admin; fold this away when you don’t need it.' },
     { key: 'ongoing', title: 'Ongoing', items: live.filter(isRunning), empty: 'No tournaments running.' },
     { key: 'upcoming', title: 'Upcoming / Open', items: live.filter(t => t.status === 'signup' && !t.abandoned).sort(homeBySoonest), empty: 'Nothing upcoming right now.' },
     { key: 'completed', title: 'Completed', items: completed, empty: 'No finished tournaments yet.' }
@@ -332,10 +321,11 @@ function drawHomeList(body, list) {
           <div id="tlistC${yi}"></div>
           <div class="cmp-more" id="cmpMore${yi}"></div>
         </div>`).join('')
+      : s.key === 'drafts' ? '<div id="draftsTable"></div>'
       : '<div class="tlist" data-hlist="' + s.key + '">' + (emptyText ? '<div class="empty">' + esc(emptyText) + '</div>' : '') + '</div>';
-    return `<div class="panel section home-sec${s.key === 'mydrafts' || s.key === 'drafts' || s.key === 'approvals' || s.key === 'proposals' ? ' draft-panel' : ''}" data-sec="${s.key}">
+    return `<div class="panel section home-sec${s.key === 'drafts' ? ' draft-panel' : ''}" data-sec="${s.key}">
       <h2 class="collapsy" data-sectoggle="${s.key}" role="button" tabindex="0" aria-expanded="${open ? 'true' : 'false'}">
-        <span class="collapsy-caret">${open ? '▾' : '▸'}</span> ${esc(s.title)} <span class="h2-strong">(${s.items.length})</span>
+        <span class="collapsy-caret">${open ? '▾' : '▸'}</span> ${esc(s.title)} <span class="h2-strong">(${s.items.length})</span>${s.flag ? ' <span class="dr-hflag">' + esc(s.flag) + '</span>' : ''}
       </h2>
       <div class="sec-body" data-secbody="${s.key}"${open ? '' : ' hidden'}>
         ${s.note ? '<p class="muted small sec-note">' + esc(s.note) + '</p>' : ''}
@@ -346,6 +336,7 @@ function drawHomeList(body, list) {
 
   for (const s of sections) {
     if (s.key === 'completed') continue;
+    if (s.key === 'drafts') { const dh = body.querySelector('#draftsTable'); if (dh) drawDraftsTable(dh, s.items); continue; }
     const host = body.querySelector('[data-hlist="' + s.key + '"]');
     if (host) for (const t of s.items) host.appendChild(homeCard(t));
   }
@@ -384,6 +375,142 @@ function drawHomeList(body, list) {
     };
     h.onclick = flip;
     h.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); flip(); } };
+  });
+}
+
+// ---------- the drafts table (decision 126) ----------
+let _drFilter = 'all';
+let _drSort = { key: 'date', dir: 1 };
+// Where a draft stands, for the viewer: a proposal they may decide on or an approval that is theirs
+// to give comes first.
+function draftState(t) {
+  const p = t.prop, b = t.pub;
+  if (p && p.s === 'proposed') return p.can ? 'decide' : 'prop';
+  if (b && b.s === 'asked') return b.can ? 'you' : 'wait';
+  if (b && b.s === 'approved') return 'ok';
+  if (b && b.s === 'stale') return 'warn';
+  if (b && b.s === 'rejected') return 'no';
+  return 'draft';
+}
+const DRAFT_NEEDS_YOU = ['you', 'decide'];
+const DRAFT_STATES = {
+  decide: ['dr-st-you', 'Proposal: yours to decide', 0],
+  you: ['dr-st-you', 'Needs your approval', 1],
+  wait: ['dr-st-wait', 'Waiting for approval', 2],
+  warn: ['dr-st-warn', 'Changed since requested', 3],
+  no: ['dr-st-no', 'Rejected', 4],
+  ok: ['dr-st-ok', 'Approved', 5],
+  prop: ['dr-st-prop', 'Proposal for the TDs', 6],
+  draft: ['dr-st-draft', 'Draft', 7]
+};
+function draftIsMine(t) { return !!(t.me && t.me.org) || !!(t.prop && t.prop.mine); }
+const DRAFT_FILTERS = [
+  ['all', 'All', () => true],
+  ['mine', 'Mine', t => draftIsMine(t)],
+  ['you', 'Needs you', t => DRAFT_NEEDS_YOU.indexOf(draftState(t)) >= 0],
+  ['wait', 'Waiting', t => draftState(t) === 'wait' || draftState(t) === 'you'],
+  ['ok', 'Approved', t => draftState(t) === 'ok'],
+  ['warn', 'Changed', t => draftState(t) === 'warn'],
+  ['no', 'Rejected', t => draftState(t) === 'no'],
+  ['prop', 'Proposals', t => draftState(t) === 'prop' || draftState(t) === 'decide'],
+  ['nodate', 'No date', t => !tourneyDateMs(t)]
+];
+function draftKind(t) {
+  const k = t.competition === 'ffa' ? 'FFA' : (t.teamSize + 'v' + t.teamSize + ' ' + ({ single: 'SE', double: 'DE', swiss: 'Swiss' }[t.bracketType] || ''));
+  const n = eventDayList(t).length;
+  return k.trim() + (n > 1 ? ', ' + n + ' days' : '');
+}
+// 'YYYY-MM' of a tournament's start in the viewer's zone ('' without a date)
+function draftMonthKey(t) {
+  const v = tourneyDate(t);
+  if (!v) return '';
+  if (/^\d{4}-\d{2}-\d{2}$/.test(v)) return v.slice(0, 7);
+  return calLocalYmd(tourneyDateMs(t)).slice(0, 7);
+}
+function draftDateHTML(t, withYear) {
+  const v = tourneyDate(t);
+  if (!v) return '<span class="muted">No date</span>';
+  const dateOnly = /^\d{4}-\d{2}-\d{2}$/.test(v);
+  const tz = dateOnly ? 'UTC' : resolvedTZ();
+  const d = new Date(tourneyDateMs(t));
+  let txt = v.slice(0, 10);
+  try { txt = new Intl.DateTimeFormat('en-GB', Object.assign({ weekday: 'short', day: 'numeric', month: 'short', timeZone: tz }, withYear ? { year: 'numeric' } : {})).format(d); } catch (e) {}
+  let time = '';
+  if (!dateOnly) { try { time = fmtTimePart(d, tz); } catch (e) {} }
+  return esc(txt) + (time ? ' <span class="muted">' + esc(time) + '</span>' : '');
+}
+function draftEditedText(ms) {
+  if (!ms) return '';
+  const days = Math.floor((Date.now() - ms) / 86400000);
+  if (days <= 0) return 'today';
+  if (days === 1) return 'yesterday';
+  if (days < 14) return days + ' days ago';
+  if (days < 60) return Math.floor(days / 7) + ' weeks ago';
+  return fmtDate(new Date(ms).toISOString().slice(0, 10));
+}
+function draftStatusHTML(t) {
+  const st = draftState(t);
+  const d = DRAFT_STATES[st];
+  let sub = '';
+  if (st === 'ok' && t.pub && t.pub.at) sub = 'publishes ' + fmtDateTime(t.pub.at);
+  else if ((st === 'you' || st === 'wait') && t.pub && t.pub.by) sub = 'asked by ' + t.pub.by;
+  else if (st === 'no' && t.pub && t.pub.by) sub = 'by ' + t.pub.by;
+  else if ((st === 'prop' || st === 'decide') && t.prop && typeof propLeftText === 'function') sub = propLeftText(t.prop.until);
+  return '<span class="dr-st ' + d[0] + '">' + esc(d[1]) + '</span>' + (sub ? '<span class="dr-sub">' + esc(sub) + '</span>' : '');
+}
+function drawDraftsTable(host, items) {
+  const counts = {};
+  for (const f of DRAFT_FILTERS) counts[f[0]] = items.filter(f[2]).length;
+  if (!DRAFT_FILTERS.some(f => f[0] === _drFilter) || (_drFilter !== 'all' && !counts[_drFilter])) _drFilter = 'all';
+  const pick = DRAFT_FILTERS.find(f => f[0] === _drFilter)[2];
+  const rows = items.filter(pick);
+  const key = _drSort.key, dir = _drSort.dir;
+  const byName = (a, b) => String(a.name || '').localeCompare(String(b.name || ''));
+  const byDate = (a, b) => { const x = tourneyDateMs(a), y = tourneyDateMs(b); if (!x || !y) return (!x) - (!y); return (x - y) * dir; };
+  const cmp = {
+    date: byDate,
+    name: (a, b) => byName(a, b) * dir,
+    org: (a, b) => String((a.orgs || [])[0] || '~').localeCompare(String((b.orgs || [])[0] || '~')) * dir,
+    status: (a, b) => (DRAFT_STATES[draftState(a)][2] - DRAFT_STATES[draftState(b)][2]) * dir,
+    edited: (a, b) => ((a.edited || 0) - (b.edited || 0)) * dir
+  }[key] || byDate;
+  rows.sort((a, b) => cmp(a, b) || byDate(a, b) || byName(a, b));
+  const MON = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const monthTitle = k => k ? MON[+k.slice(5, 7) - 1] + ' ' + k.slice(0, 4) : 'No date yet';
+  const byMonth = key === 'date';
+  const n = {};
+  if (byMonth) for (const t of rows) { const k = draftMonthKey(t); n[k] = (n[k] || 0) + 1; }
+  let last = null;
+  const body = rows.map(t => {
+    let sep = '';
+    if (byMonth) {
+      const k = draftMonthKey(t);
+      if (k !== last) { sep = '<tr class="dr-msep"><td colspan="6">' + esc(monthTitle(k)) + ' &middot; ' + n[k] + '</td></tr>'; last = k; }
+    }
+    const mine = draftIsMine(t);
+    const orgs = (t.orgs && t.orgs.length) ? t.orgs.join(', ') : (t.prop && t.prop.by ? 'proposed by ' + t.prop.by : '-');
+    return sep + `<tr class="dr-row${mine ? ' mine' : ''}" data-drid="${esc(t.id)}">
+      <td class="dr-when">${draftDateHTML(t, !byMonth)}</td>
+      <td class="dr-tc"><a class="dr-tn" href="/t/${esc(t.id)}">${esc(t.name)}</a>${t.category ? ' <span class="catbox ' + (t.category === 'official' ? 'official' : 'community') + '">' + (t.category === 'official' ? 'OFFICIAL' : 'COMMUNITY') + '</span>' : ''}${homeRoleTags(t)}${t.canManage === 0 && !mine ? ' <span class="dr-view" title="You can see it as a tournament director, but you have no organizer rights on it">view only</span>' : ''}${t.seriesName ? '<div class="dr-small"><span class="tseries">' + esc(t.seriesName) + '</span></div>' : ''}</td>
+      <td class="dr-small dr-c-format">${esc(draftKind(t))}</td>
+      <td class="dr-small dr-c-org">${esc(orgs)}</td>
+      <td class="dr-c-status">${draftStatusHTML(t)}</td>
+      <td class="dr-small dr-c-edited">${esc(draftEditedText(t.edited))}</td></tr>`;
+  }).join('');
+  const head = [['date', 'Date'], ['name', 'Tournament'], ['', 'Format', 'dr-c-format'], ['org', 'Organizer', 'dr-c-org'], ['status', 'Status', 'dr-c-status'], ['edited', 'Edited', 'dr-c-edited']]
+    .map(h => h[0]
+      ? '<th class="' + (h[2] || '') + (key === h[0] ? ' sorted' : '') + '"><button type="button" class="dr-sort" data-drsort="' + h[0] + '" aria-sort="' + (key === h[0] ? (dir > 0 ? 'ascending' : 'descending') : 'none') + '">' + h[1] + (key === h[0] ? (dir > 0 ? ' &#9650;' : ' &#9660;') : '') + '</button></th>'
+      : '<th class="' + (h[2] || '') + '">' + h[1] + '</th>').join('');
+  host.innerHTML = '<div class="dr-filters" role="group" aria-label="Show">' + DRAFT_FILTERS.filter(f => f[0] === 'all' || counts[f[0]]).map(f =>
+      '<button type="button" class="hb-chip' + (_drFilter === f[0] ? ' on' : '') + (f[0] === 'you' ? ' dr-urgent' : '') + '" data-drf="' + f[0] + '" aria-pressed="' + (_drFilter === f[0] ? 'true' : 'false') + '">' + f[1] + ' <span class="dr-n">' + counts[f[0]] + '</span></button>').join('') + '</div>'
+    + (rows.length ? '<div class="dr-wrap"><table class="dr-table"><thead><tr>' + head + '</tr></thead><tbody>' + body + '</tbody></table></div>'
+      : '<div class="empty">' + (items.length ? 'Nothing here matches.' : 'Nothing here matches the filters.') + '</div>');
+  host.querySelectorAll('[data-drf]').forEach(b => b.onclick = () => { _drFilter = b.dataset.drf; drawDraftsTable(host, items); });
+  host.querySelectorAll('[data-drsort]').forEach(b => b.onclick = () => {
+    const k = b.dataset.drsort;
+    if (_drSort.key === k) _drSort.dir = -_drSort.dir;
+    else _drSort = { key: k, dir: k === 'edited' ? -1 : 1 };
+    drawDraftsTable(host, items);
   });
 }
 
