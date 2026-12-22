@@ -767,6 +767,40 @@ function divisionListOf(t, ds) {
 }
 // The tournament's champion: with divisions, the top division's.
 function tournamentChampion(t) { return divisionsOn(t) ? divisionChampion(t, 1) : (t.championTeamId || null); }
+// ---- the Hall of Fame (decisions 60 and 123) ----
+// The FAF accounts a player counts as: the one they signed up with, the one a site admin or a
+// tournament director linked to a player who signed up by name, or the several linked to an entry
+// of an imported Challonge tournament (an entry can be a team).
+function hofAccounts(p) {
+  if (!p) return [];
+  if (p.fafId) return [{ fafId: String(p.fafId), name: (p.fafLinked && p.fafLinked.name) || p.name }];
+  return Array.isArray(p.links) ? p.links.filter(x => x && x.fafId).map(x => ({ fafId: String(x.fafId), name: x.name })) : [];
+}
+// The winning teams of a finished tournament: with divisions, every division's (decision 123),
+// named after it; without, the champion.
+function hofChampions(t) {
+  if (divisionsOn(t)) {
+    const out = [];
+    for (let d = 1; d <= (parseInt(t.divisions, 10) || 0); d++) {
+      const id = divisionChampion(t, d);
+      if (id) out.push({ teamId: id, label: t.name + ' (' + divisionName(t, d) + ')' });
+    }
+    return out;
+  }
+  return t.championTeamId ? [{ teamId: t.championTeamId, label: t.name }] : [];
+}
+// FAF names looked up for linking (decision 123), so a review and the link that follows ask FAF once
+const FAF_LINK_CACHE = new Map();   // lower-case name -> { at, found }
+async function fafLinkResolve(q, token) {
+  const key = String(q).toLowerCase();
+  const hit = FAF_LINK_CACHE.get(key);
+  if (hit && Date.now() - hit.at < 10 * 60000) return hit.found;
+  const found = await fafResolve(q, token);
+  if (found && found.error) return found;
+  if (FAF_LINK_CACHE.size > 5000) FAF_LINK_CACHE.clear();
+  FAF_LINK_CACHE.set(key, { at: Date.now(), found: found || null });
+  return found || null;
+}
 // Every team in a division, and every division big enough for its bracket. Null when it can start.
 function divisionStartCheck(t, divs, min) {
   const loose = (t.teams || []).filter(x => !((x.division || 0) >= 1 && (x.division || 0) <= divs));
@@ -4092,7 +4126,8 @@ function syncFafName(t, req) {
   const sess = currentSession(req);
   if (!t || !sess || !sess.fafId || !sess.fafName) return false;
   const p = (t.players || []).find(x => x.fafId === sess.fafId);
-  if (!p) return false;
+  // a player linked to their FAF account afterwards (decision 123) keeps the name they played under
+  if (!p || p.fafLinked) return false;
   return !!applyFafRename(t, p, sess.fafName, 'system');
 }
 
@@ -5630,12 +5665,15 @@ async function handleAPI(req, res, url) {
 
   if (parts.length === 2 && parts[1] === 'halloffame' && method === 'GET') {
     // Players only, keyed by FAF id, across every published, non-archived tournament. A team's
-    // win counts for every player on it - that is what a player's tally means. With divisions the
-    // tournament's win is the top division's. ?q= finds a player by name (part of it) or by exact
-    // FAF id, ?page= pages through 100 at a time; `rank` is always the place on the whole board.
-    // Only FAF accounts count, so it tracks from the first tournament with signups by FAF account
-    // (`since`). An imported (Challonge) tournament counts only the winners a site admin or a
-    // tournament director added on its Admin tab (decision 60); `won` lists each player's wins.
+    // win counts for every player on it - that is what a player's tally means. With divisions every
+    // division's winning team gets a win (decision 123: the Prince division's winners got none).
+    // ?q= finds a player by name (part of it) or by exact FAF id, ?page= pages through 100 at a time;
+    // `rank` is always the place on the whole board. Only FAF accounts count: a player who signed up
+    // with theirs, or one a site admin or a tournament director linked to theirs afterwards (decision
+    // 123: tournaments from before FAF login, and imported Challonge entries, which may be teams, so
+    // several accounts). An imported tournament also counts the winners added on its Admin tab
+    // (decision 60). `since` is the first tournament that counts; `won` lists each player's wins,
+    // each with its date and who won it with them (decision 124: a name opens them on the page).
     const players = {};   // fafId -> { fafId, name, wins, entered, won }
     let since = null;
     const rowFor = (fid, name) => {
@@ -5644,36 +5682,59 @@ async function handleAPI(req, res, url) {
     };
     for (const t of Object.values(db.tournaments)) {
       if (t.published === false || t.archived) continue;
-      if (t.imported) {
-        for (const w of (t.hofWinners || [])) {
-          if (!w || !w.fafId) continue;
-          const r = rowFor(String(w.fafId), w.name);
-          r.entered++;
-          r.name = w.name;
-          if (t.status === 'finished') { r.wins++; r.won.push({ id: t.id, name: t.name }); }
-        }
-        continue;
-      }
-      let linked = false;
-      for (const p of (t.players || [])) {
-        if (!p.fafId) continue;
-        linked = true;
-        const r = rowFor(p.fafId, p.name);
+      const entered = {}, won = {};
+      const enter = acc => {
+        if (!acc || !acc.fafId || entered[acc.fafId]) return;
+        entered[acc.fafId] = 1;
+        const r = rowFor(String(acc.fafId), acc.name);
         r.entered++;
-        r.name = p.name;
-      }
-      if (linked && t.createdAt && (since === null || t.createdAt < since)) since = t.createdAt;
-      const champId = t.status === 'finished' ? tournamentChampion(t) : null;
-      const champ = champId ? (t.teams || []).find(x => x.id === champId) : null;
-      if (champ) {
-        for (const pid of (champ.playerIds || [])) {
-          const p = (t.players || []).find(x => x.id === pid);
-          if (p && p.fafId) {
-            const r = rowFor(p.fafId, p.name);
-            r.wins++;
-            r.won.push({ id: t.id, name: t.name });
+        if (acc.name) r.name = acc.name;
+      };
+      const win = (acc, info) => {
+        if (!acc || !acc.fafId || won[acc.fafId]) return;
+        enter(acc);
+        won[acc.fafId] = 1;
+        const r = rowFor(String(acc.fafId), acc.name);
+        r.wins++;
+        r.won.push(Object.assign({ id: t.id }, info));
+      };
+      for (const p of (t.players || [])) for (const acc of hofAccounts(p)) enter(acc);
+      if (t.imported) for (const w of (t.hofWinners || [])) if (w && w.fafId) enter({ fafId: String(w.fafId), name: w.name });
+      if (t.status === 'finished') {
+        // Who won it together (decision 124): everyone on the winning team, so a player's wins can say
+        // who with. A player without a FAF account is named as they played; an imported entry without
+        // one is a Challonge entry, not a player, so it is left out.
+        const date = t.imported ? String(t.challongeDate || '') : String(t.eventDate || (t.finishedAt ? new Date(t.finishedAt).toISOString() : ''));
+        const groups = hofChampions(t).map(c => {
+          const champ = (t.teams || []).find(x => x.id === c.teamId);
+          const members = [];
+          const add = acc => { if (!acc.fafId || !members.some(x => x.fafId === acc.fafId)) members.push(acc); };
+          for (const pid of (champ ? champ.playerIds || [] : [])) {
+            const p = (t.players || []).find(x => x.id === pid);
+            if (!p) continue;
+            const accs = hofAccounts(p);
+            if (accs.length) accs.forEach(add);
+            else if (!t.imported) add({ fafId: null, name: p.name });
+          }
+          return { label: c.label, team: champ ? champ.name : '', members, add };
+        });
+        // an imported tournament's winners added by hand (decision 60) won it with its champion
+        const hand = t.imported ? (t.hofWinners || []).filter(w => w && w.fafId).map(w => ({ fafId: String(w.fafId), name: w.name })) : [];
+        if (hand.length && !groups.length) {
+          const members = [];
+          groups.push({ label: t.name, team: '', members, add: acc => { if (!members.some(x => x.fafId === acc.fafId)) members.push(acc); } });
+        }
+        hand.forEach(acc => groups[0].add(acc));
+        for (const g of groups) {
+          for (const acc of g.members) {
+            if (!acc.fafId) continue;
+            win(acc, { name: g.label, date, team: g.members.length > 1 ? (g.team || '') : '', mates: g.members.filter(x => x !== acc).map(x => x.name || '') });
           }
         }
+      }
+      if (Object.keys(entered).length) {
+        const at = t.imported ? (Date.parse(t.challongeDate || '') || t.createdAt) : t.createdAt;
+        if (at && (since === null || at < since)) since = at;
       }
     }
     const all = Object.values(players)
@@ -6065,6 +6126,8 @@ async function handleAPI(req, res, url) {
       // Discord handles are contact info: visible to organizers and fellow signed-up players,
       // never to the anonymous public. Copy the player objects so the db is never mutated.
       const canSeeContacts = organizer || !!signedUpId;
+      // who linked a player to a FAF account (decision 123) is for organizers and the people who link
+      const seeLinker = organizer || mayAddImportedWinners(req);
       view.players = t.players
         .filter(p => !p.pending || organizer || (sess && p.fafId === sess.fafId))   // pending requests: organizer + the requester only
         .map(p => {
@@ -6072,6 +6135,7 @@ async function handleAPI(req, res, url) {
           // Organizer-only, and served solely by /player_ratings. Never ship it in the tournament
           // payload: it would be readable by every viewer and would bloat the response.
           delete c.allRatings;
+          if (!seeLinker) { if (c.fafLinked) c.fafLinked = { name: c.fafLinked.name }; delete c.linked; }
           if (canSeeContacts && p.fafId && db.profiles[p.fafId] && db.profiles[p.fafId].discord) c.discord = db.profiles[p.fafId].discord;
           return c;
         });
@@ -6147,7 +6211,11 @@ async function handleAPI(req, res, url) {
         maps: canManageMaps(t, req, { admin: tok }) ? 1 : 0,
         mapsView: canSeeMapPrep(t, tok, req) ? 1 : 0,
         // adding the actual winners of an imported tournament (decision 60)
-        hofWinners: (t.imported && mayAddImportedWinners(req)) ? 1 : 0
+        hofWinners: (t.imported && mayAddImportedWinners(req)) ? 1 : 0,
+        // linking the players of a finished tournament to their FAF accounts (decision 123)
+        // (only where someone counts for nobody yet, or was linked: modern signups all have accounts)
+        fafLink: (t.status === 'finished' && mayAddImportedWinners(req)
+          && (t.players || []).some(p => !p.pending && (!p.fafId || p.fafLinked))) ? 1 : 0
       };
       // may switch player cards on or off (decision 101), the rule cards_switch applies
       if (isSiteAdmin(req) || (isDirector(req) && organizer)) view.viewer.cardsSwitch = 1;
@@ -6233,7 +6301,7 @@ async function handleAPI(req, res, url) {
     // publishing steps (with approvals an import arrives as a draft, decision 51) and adding its
     // actual winners for the Hall of Fame (decision 60)
     if (t.imported && method === 'POST' && sub !== 'delete' && sub !== 'edit_date' && !/^publish_(request|withdraw|approve|reject)$/.test(sub)
-      && !/^import_winner_(add|remove)$/.test(sub)) {
+      && !/^import_winner_(add|remove)$/.test(sub) && !/^faf_link_(lookup|save|remove)$/.test(sub)) {
       return bad(res, 'Imported tournaments are read-only.');
     }
     // Proposals (decision 59). One waiting for the TD team cannot change, so what a director takes
@@ -6414,6 +6482,96 @@ async function handleAPI(req, res, url) {
       tlog(t, req, b.admin, 're-pulled ratings for ' + done + ' player' + (done === 1 ? '' : 's') + ' on the ' + t.ratingType + ' board' + (failed.length ? ' (' + failed.length + ' could not be fetched)' : ''));
       saveDB();
       return json(res, 200, { ok: true, updated: done, failed });
+    }
+
+    // Players linked to their FAF accounts afterwards, for the Hall of Fame (decision 123, Nuggets: "An
+    // option to link players an all tournaments that didnt count yet. Including the ones imported from
+    // challonge"). A finished tournament whose players signed up by name (before FAF login) or came
+    // from Challonge counts nobody; a site admin or a tournament director looks their names up on FAF
+    // (faf_link_lookup), checks the matches and links them (faf_link_save): a player who signed up by
+    // name gets one account, an imported entry one or more (a team). Never a typed account: every name
+    // is checked against FAF. faf_link_remove takes a link back.
+    if (sub === 'faf_link_lookup' || sub === 'faf_link_save' || sub === 'faf_link_remove') {
+      if (!mayAddImportedWinners(req)) return json(res, 403, { error: 'Only site admins and tournament directors can link players to FAF accounts' });
+      if (t.status !== 'finished') return bad(res, 'Players are linked to FAF accounts once the tournament is over');
+      // the names, each once whatever its capitals (FAF's names are)
+      const linkNames = list => {
+        const out = [];
+        for (const x of (Array.isArray(list) ? list : [])) {
+          const n = cleanName(String(x == null ? '' : x), 40);
+          if (n && !out.some(y => y.toLowerCase() === n.toLowerCase())) out.push(n);
+        }
+        return out;
+      };
+      if (sub === 'faf_link_remove') {
+        const p = (t.players || []).find(x => x.id === b.playerId);
+        if (!p || !(p.fafLinked || (Array.isArray(p.links) && p.links.length))) return bad(res, 'That player has no linked FAF account');
+        const was = hofAccounts(p).map(x => x.name).join(', ');
+        if (p.fafLinked) { delete p.fafId; delete p.fafLinked; } else { delete p.links; delete p.linked; }
+        saveDB();
+        tlog(t, req, b.admin, 'unlinked ' + p.name + ' from ' + was + ' (Hall of Fame)');
+        audit(req, 'faf_unlinked', { tournamentId: t.id, tournamentName: t.name, detail: p.name + ': ' + was });
+        return json(res, 200, { ok: true });
+      }
+      const token = await fafValidToken(currentSession(req));
+      if (!token) return json(res, 409, { error: 'Looking up FAF accounts needs your FAF login. Log out and back in, then retry.', needsRelogin: 1 });
+      if (sub === 'faf_link_lookup') {
+        const names = linkNames(b.names);
+        if (!names.length) return bad(res, 'No names to look up');
+        if (names.length > 60) return bad(res, 'At most 60 names at a time');
+        const results = new Array(names.length);
+        let next = 0, down = false;
+        const worker = async () => {
+          while (next < names.length) {
+            const i = next++;
+            const q = names[i];
+            let found;
+            try { found = await fafLinkResolve(q, token); } catch (e) { down = true; results[i] = { q, error: 'FAF could not be reached' }; continue; }
+            results[i] = found && found.error ? { q, error: found.error } : found ? { q, fafId: String(found.fafId), name: found.name } : { q, missing: 1 };
+          }
+        };
+        await Promise.all([worker(), worker(), worker(), worker()]);
+        if (down && results.every(r => r.error)) return bad(res, 'FAF could not be reached - try again in a moment');
+        return json(res, 200, { ok: true, results });
+      }
+      // faf_link_save
+      const links = Array.isArray(b.links) ? b.links.slice(0, 300) : [];
+      if (!links.length) return bad(res, 'Nothing to link');
+      const used = {};   // fafId -> the player who counts as it here
+      for (const p of (t.players || [])) for (const acc of hofAccounts(p)) used[acc.fafId] = p;
+      const saved = [], failed = [];
+      for (const l of links) {
+        const p = (t.players || []).find(x => x.id === (l && l.playerId));
+        if (!p) { failed.push({ playerId: l && l.playerId, error: 'Not a player of this tournament' }); continue; }
+        if (p.fafId && !p.fafLinked) { failed.push({ playerId: p.id, error: p.name + ' signed up with their FAF account' }); continue; }
+        const names = linkNames(l.names);
+        if (!names.length) { failed.push({ playerId: p.id, error: 'No FAF name for ' + p.name }); continue; }
+        if (names.length > 8) { failed.push({ playerId: p.id, error: 'At most 8 accounts for ' + p.name }); continue; }
+        if (!t.imported && names.length > 1) { failed.push({ playerId: p.id, error: p.name + ' is one player: one FAF account' }); continue; }
+        const accs = [];
+        let err = null;
+        for (const q of names) {
+          let found;
+          try { found = await fafLinkResolve(q, token); } catch (e) { err = 'FAF could not be reached'; break; }
+          if (found && found.error) { err = found.error; break; }
+          if (!found) { err = fafNotFound(q); break; }
+          const other = used[String(found.fafId)];
+          if (other && other !== p) { err = found.name + ' is already in this tournament as ' + other.name; break; }
+          if (!accs.some(x => x.fafId === String(found.fafId))) accs.push({ fafId: String(found.fafId), name: found.name });
+        }
+        if (err) { failed.push({ playerId: p.id, error: err }); continue; }
+        for (const acc of hofAccounts(p)) if (used[acc.fafId] === p) delete used[acc.fafId];
+        if (t.imported) { p.links = accs; p.linked = { by: actorOf(req, b.admin).name || '', at: Date.now() }; }
+        else { p.fafId = accs[0].fafId; p.fafLinked = { name: accs[0].name, by: actorOf(req, b.admin).name || '', at: Date.now() }; }
+        for (const acc of accs) used[acc.fafId] = p;
+        saved.push(p.name + ' = ' + accs.map(x => x.name).join(' + '));
+      }
+      if (saved.length) {
+        saveDB();
+        tlog(t, req, b.admin, 'linked ' + saved.length + ' player' + (saved.length === 1 ? '' : 's') + ' to FAF accounts (Hall of Fame): ' + saved.join(', '));
+        audit(req, 'faf_linked', { tournamentId: t.id, tournamentName: t.name, detail: saved.join(', ') });
+      }
+      return json(res, 200, { ok: true, saved: saved.length, failed });
     }
 
     // The actual winners of an imported tournament, for the Hall of Fame (decision 60). Challonge

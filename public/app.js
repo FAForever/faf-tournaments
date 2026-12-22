@@ -797,6 +797,36 @@ function dayStartList(t) {
     return { day: d, iso: tm ? d + 'T' + tm + ':00Z' : null, n: i + 1 };
   });
 }
+// Days in a row that start at the same time (as the viewer sees it) read as one line, so an event
+// that runs for a month is one line, not 31 (decision 125, Nuggets: "if its multiple days in a row,
+// such as 01.01.-31.01"). [{ label: 'Day 3' or 'Days 1-31', text }], [] when single-day. One day:
+// "Sat 12 Sep 2026, 18:00 CEST"; several: "Fri 1 Jan 2027 - Sun 31 Jan 2027, 18:00 CET" (without a
+// time set: "Fri 1 Jan - Sun 31 Jan"). A change of clock (summer time) or a day off starts a new line.
+function dayStartLines(t) {
+  const tz = resolvedTZ();
+  const runs = [];
+  for (const s of dayStartList(t)) {
+    let key = '';
+    if (s.iso) { const d = new Date(s.iso); try { key = fmtTimePart(d, tz) + ' ' + tzAbbrev(d); } catch (e) { key = s.iso.slice(11, 16) + ' UTC'; } }
+    const last = runs[runs.length - 1];
+    if (last && last.key === key && dayAddUTC(last.to.day, 1) === s.day) last.to = s;
+    else runs.push({ from: s, to: s, key });
+  }
+  return runs.map(r => {
+    if (r.from === r.to) return { label: 'Day ' + r.from.n, text: r.from.iso ? fmtWeekdayDateTime(r.from.iso) : dayLabelShort(r.from.day) };
+    return { label: 'Days ' + r.from.n + '-' + r.to.n,
+      text: r.from.iso ? fmtWeekdayDate(r.from.iso) + ' - ' + fmtWeekdayDate(r.to.iso) + ', ' + r.key : dayLabelShort(r.from.day) + ' - ' + dayLabelShort(r.to.day) };
+  });
+}
+// "Fri 1 Jan 2027" for an instant, in the viewer's zone and date style
+function fmtWeekdayDate(iso) {
+  const d = new Date(iso);
+  if (isNaN(d.getTime())) return '';
+  const tz = resolvedTZ();
+  let wd = '';
+  try { wd = new Intl.DateTimeFormat('en-GB', { weekday: 'short', timeZone: tz }).format(d) + ' '; } catch (e) {}
+  try { return wd + fmtDatePart(d, tz); } catch (e) { return wd + String(iso).slice(0, 10); }
+}
 // "Sat 12 Sep 2026, 18:00 CEST" in the viewer's zone and date style (a bare date: no time, no zone)
 function fmtWeekdayDateTime(v) {
   if (!v) return '';
@@ -2697,6 +2727,8 @@ const SA_ACTION_LABEL = {
   proposal_days_changed: 'Changed how long proposals wait',
   import_winner_added: 'Added a winner to an imported tournament',
   import_winner_removed: 'Removed a winner from an imported tournament',
+  faf_linked: 'Linked players to FAF accounts',
+  faf_unlinked: 'Unlinked a player from a FAF account',
   tournament_abandoned: 'Marked tournament abandoned',
   tournament_unabandoned: 'Took back the abandoned mark',
   category_changed: 'Changed the category',
