@@ -222,3 +222,76 @@ function calMoveTo(drag, toYmd) {
     root.querySelector('#cmvGo').onclick = () => { closeModal(); go(); };
   });
 }
+
+// ---------- home page: year plan (decision 126) ----------
+// Every month of one year at a glance, for planning a season: the tournaments the viewer can see,
+// published and (when shown) drafts, each on the day it starts in the viewer's time zone, marked by
+// where it stands (a draft, waiting for approval, needs you, approved, rejected, a proposal) and
+// whether it is the viewer's. Two that start on the same day are pointed out under their month.
+let _ypYear = null;
+function ypDefaultYear(items) {
+  // the year of the next thing planned, so a December visitor lands on the coming year
+  const now = Date.now();
+  const next = items.map(t => tourneyDateMs(t)).filter(ms => ms && ms >= now - 86400000).sort((a, b) => a - b)[0];
+  return +(calLocalYmd(next || now).slice(0, 4));
+}
+function ypState(t) {
+  if (t.published !== 0) return (t.status === 'finished' || t.abandoned) ? 'past' : 'pub';
+  return { draft: 'draft', wait: 'wait', you: 'you', decide: 'you', ok: 'ok', warn: 'warn', no: 'no', prop: 'prop' }[draftState(t)] || 'draft';
+}
+const YP_KEYS = [['pub', 'Published'], ['draft', 'Draft'], ['wait', 'Waiting for approval'], ['you', 'Needs you'], ['ok', 'Approved'], ['warn', 'Changed since requested'], ['no', 'Rejected'], ['prop', 'Proposal'], ['mine', 'Yours']];
+function drawHomeYear(body, list) {
+  const seesDrafts = _homeList.some(t => t.published === 0);
+  const showDrafts = seesDrafts && calShowDrafts();
+  const items = list.filter(t => t.published !== 0 || showDrafts);
+  if (!_ypYear) {
+    try { const y = sessionStorage.getItem('faf_yp_year'); if (/^\d{4}$/.test(y || '')) _ypYear = +y; } catch (e) {}
+    if (!_ypYear) _ypYear = ypDefaultYear(items);
+  }
+  try { sessionStorage.setItem('faf_yp_year', String(_ypYear)); } catch (e) {}
+  const MON = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  const WD = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+  const months = MON.map(() => []);
+  const undated = [];
+  for (const t of items) {
+    const occ = calOccurrences(t);
+    if (!occ.length) { if (t.published === 0) undated.push(t); continue; }
+    const o = occ[0];
+    if (+o.ymd.slice(0, 4) !== _ypYear) continue;
+    months[+o.ymd.slice(5, 7) - 1].push({ t, o, day: +o.ymd.slice(8), n: occ.length });
+  }
+  const mineOf = t => (t.published === 0 ? draftIsMine(t) : !!(t.me && t.me.org));
+  const boxes = months.map((list2, m) => {
+    list2.sort((a, b) => a.day - b.day || (a.o.iso || '').localeCompare(b.o.iso || '') || String(a.t.name).localeCompare(String(b.t.name)));
+    const byDay = {};
+    for (const x of list2) if (!x.t.abandoned) byDay[x.day] = (byDay[x.day] || 0) + 1;
+    const clash = Object.keys(byDay).filter(d => byDay[d] > 1).map(Number);
+    return `<div class="yp-m" data-ypm="${m + 1}"><div class="yp-mh">${MON[m].slice(0, 3)} ${_ypYear} <span>${list2.length}</span></div>
+      ${list2.map(x => {
+        const st = ypState(x.t);
+        const tip = [x.t.name, (x.o.iso ? fmtWeekdayDateTime(x.o.iso) : fmtWeekdayDateTime(x.o.ymd)) + (x.n > 1 ? ' (' + x.n + ' days)' : ''),
+          (YP_KEYS.find(k => k[0] === st) || ['', st === 'past' ? 'Over' : ''])[1]].filter(Boolean).join('\n');
+        return '<a class="yp-c yp-s-' + st + (mineOf(x.t) ? ' yp-s-mine' : '') + (x.t.abandoned ? ' yp-s-gone' : '') + '" href="/t/' + esc(x.t.id) + '" title="' + esc(tip) + '" data-ypid="' + esc(x.t.id) + '"><b>' + x.day + '</b><span>' + esc(x.t.name)
+          + (x.n > 1 ? ' <i>' + x.n + ' days</i>' : '') + '</span></a>';
+      }).join('')}
+      ${clash.map(d => '<div class="yp-clash">&#9888; ' + byDay[d] + ' start on ' + WD[new Date(Date.UTC(_ypYear, m, d)).getUTCDay()] + ' ' + d + ' ' + MON[m].slice(0, 3) + '</div>').join('')}
+    </div>`;
+  }).join('');
+  const total = months.reduce((n, l) => n + l.length, 0);
+  body.innerHTML = `<div class="panel section yp">
+    <div class="yp-head"><h2>Year <span class="h2-strong">plan</span></h2>
+      <span class="yp-year"><button type="button" class="btn ghost small" data-ypmove="-1" title="Previous year">&#8249; ${_ypYear - 1}</button>
+        <strong>${_ypYear}</strong>
+        <button type="button" class="btn ghost small" data-ypmove="1" title="Next year">${_ypYear + 1} &#8250;</button></span>
+      <span class="cal-spacer"></span>
+      ${seesDrafts ? `<label class="cal-toggle"><input type="checkbox" id="ypDrafts"${showDrafts ? ' checked' : ''}> Show drafts</label>` : ''}
+    </div>
+    <div class="yp-legend">${YP_KEYS.filter(k => seesDrafts || k[0] === 'pub' || k[0] === 'mine').map(k => '<span class="yp-key yp-s-' + k[0] + '"><i></i>' + k[1] + '</span>').join('')}</div>
+    ${total ? '' : '<div class="empty">Nothing planned for ' + _ypYear + (homeFilterActive() ? ' that matches the filters' : '') + ' yet.</div>'}
+    <div class="yp-grid">${boxes}</div>
+    ${undated.length ? '<div class="yp-none"><strong>No date yet (' + undated.length + '):</strong> ' + undated.map(t => '<a href="/t/' + esc(t.id) + '"' + (draftIsMine(t) ? ' class="yp-mine-link"' : '') + '>' + esc(t.name) + '</a>').join(', ') + '</div>' : ''}
+  </div>`;
+  body.querySelectorAll('[data-ypmove]').forEach(b => b.onclick = () => { _ypYear += +b.dataset.ypmove; drawHomeYear(body, list); });
+  const dr = body.querySelector('#ypDrafts');
+  if (dr) dr.onchange = () => { setCalShowDrafts(dr.checked); drawHomeYear(body, list); };
+}

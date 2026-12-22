@@ -2513,6 +2513,21 @@ function listVisible(t, ctx) { return t.published !== false || canSeeDraft(t, ct
 // The viewer's own part in a tournament, for the home page tags and "My tournaments": a NAMED
 // organizer (a director's rights over every official event do not make it theirs), a player
 // whose signup counts (a pending request does not), or a caster. Null when none applies.
+// A draft as it stands, minus what changes without anyone editing it (its chats and log), to tell
+// whether a request changed it (decision 126).
+function draftShape(t) {
+  try { return JSON.stringify(t, (k, v) => (k === 'chat' || k === 'chatReads' || k === 'chatPings' || k === 'log' || k === 'editedAt') ? undefined : v); }
+  catch (e) { return ''; }
+}
+// The names of a tournament's organizers, as its Admin tab names them.
+function organizerNamesOf(t) {
+  const names = t.organizerNames || {};
+  return (t.organizerFafIds || []).map(fid => {
+    const viaPlayer = (t.players || []).find(p => p.fafId === fid);
+    return names[fid] || (t.organizerFafIds[0] === fid && t.createdByName) || (viaPlayer && viaPlayer.name)
+      || (db.hostAllowed[fid] && db.hostAllowed[fid].name) || ('FAF ' + fid);
+  });
+}
 function viewerRolesIn(t, ctx) {
   const fid = ctx && ctx.fid;
   if (!fid || !t) return null;
@@ -5611,7 +5626,11 @@ async function handleAPI(req, res, url) {
         // a draft's publishing state (decision 51): only drafts the viewer can see reach here
         pub: (APPROVALS_ON && t.published === false) ? draftPubState(t, req) : undefined,
         // a proposal's state (decision 59), while it is not published
-        prop: (PROPOSALS_ON && t.proposal && t.published === false) ? proposalListState(t, dctx) : undefined
+        prop: (PROPOSALS_ON && t.proposal && t.published === false) ? proposalListState(t, dctx) : undefined,
+        // the drafts table (decision 126): who organizes a draft (for those who may manage it: who
+        // organizes is organizers' and site admins' business) and when anything last happened in it
+        orgs: (t.published === false && ctxCanManage(t, dctx)) ? organizerNamesOf(t) : undefined,
+        edited: t.published === false ? Math.max(t.editedAt || 0, ((t.log || [])[(t.log || []).length - 1] || {}).at || 0, t.createdAt || 0) : undefined
       }));
     return json(res, 200, list);
   }
@@ -6011,6 +6030,14 @@ async function handleAPI(req, res, url) {
     if (sweepCapVote(t)) saveDB();
     // and so does a bounty auction (decision 103)
     if (sweepAuction(t)) saveDB();
+    // A draft remembers when it was last changed, for the drafts table's Edited column (decision 126):
+    // any request that changes it, whatever the action (the log does not record every edit).
+    if (method === 'POST' && t.published === false) {
+      const before = draftShape(t);
+      res.on('finish', () => {
+        if (db.tournaments[t.id] === t && t.published === false && draftShape(t) !== before) { t.editedAt = Date.now(); saveDB(); }
+      });
+    }
 
     if (method === 'GET' && !sub) {
       const tok = url.searchParams.get('token');
