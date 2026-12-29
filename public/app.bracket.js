@@ -2353,6 +2353,7 @@ function drawBracket(el, division) {
   connectorRedraws = [];
   buildFeeders();
   drawStopNotice(el);
+  drawUnstartNotice(el);
   // King / Prince: this tab shows one division's bracket.
   const one = divisionsOnT() ? (division || 1) : 0;
   // The opponent pick phase replaces round one, so while it is open it IS the bracket view.
@@ -3122,6 +3123,23 @@ function drawFfaPreview(el, n) {
 
 // The declared early stop, stated on the bracket itself. Without this the bracket draws a grand
 // final nobody will play and gives no hint of it, which is the whole complaint.
+// Taking back a bracket start (decision 127): for organizers while nothing in it has happened yet
+// (the server says when: T.canUnstart).
+function drawUnstartNotice(el) {
+  if (!viewerIsOrganizer() || !T.canUnstart) return;
+  const box = document.createElement('div');
+  box.className = 'panel section unstart-panel';
+  box.innerHTML = '<p class="muted small" style="margin:0"><strong>Nothing has been played yet.</strong> Started too early, or with the wrong setup? '
+    + '<button type="button" class="btn ghost small" id="unstartBtn">Take back the start</button> deletes the '
+    + (T.competition === 'ffa' || T.bracketType === 'swiss' ? 'rounds' : 'bracket') + ' and puts the teams back as they were before the start, still locked. '
+    + 'Once a match is played, reported, vetoed, rolled for, timed or chatted in, it cannot be taken back.</p>';
+  el.appendChild(box);
+  box.querySelector('#unstartBtn').onclick = async () => {
+    if (!confirm('Take back the start? The ' + (T.competition === 'ffa' || T.bracketType === 'swiss' ? 'rounds are' : 'bracket is') + ' deleted, and the teams stay locked as they were before the start.')) return;
+    try { await api('/api/t/' + T.id + '/phase', { action: 'unstart_bracket', admin: adminToken() }); toast('The start is taken back'); await refresh(); }
+    catch (e) { toast(e.message, true); }
+  };
+}
 function drawStopNotice(el) {
   if (!stopAtOf(T)) return;
   const ef = T.earlyFinish;

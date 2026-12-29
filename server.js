@@ -1297,6 +1297,38 @@ function cleanGameRows(t, m, rows, o) {
 
 // Has anything happened in this match that a redo would destroy? A result, a live score, a
 // pending report, or a single map or faction choice.
+// ---- taking back a bracket start (decision 127) ----
+// What starting a bracket changes (found by diffing every format before and after): these fields,
+// and the teams' seeds and places. Kept at the start, put back when it is taken back.
+const UNSTART_KEYS = ['status', 'plan', 'cfg', 'matches', 'rounds', 'stage2', 'pickPhase', 'pickFor', 'plannedR1', 'invites', 'championTeamId', 'finishedAt', 'earlyFinish'];
+const UNSTART_TEAM_KEYS = ['seed', 'stage2Seed', 'eliminated', 'out', 'division'];
+function startSnapshot(t) {
+  const vals = {};
+  for (const k of UNSTART_KEYS) if (Object.prototype.hasOwnProperty.call(t, k)) vals[k] = JSON.parse(JSON.stringify(t[k] === undefined ? null : t[k]));
+  return {
+    at: Date.now(), vals,
+    teams: (t.teams || []).map(tm => { const o = { id: tm.id }; for (const k of UNSTART_TEAM_KEYS) if (Object.prototype.hasOwnProperty.call(tm, k)) o[k] = JSON.parse(JSON.stringify(tm[k] === undefined ? null : tm[k])); return o; }),
+    predictLocked: (t.predict && t.predict.locked) ? JSON.parse(JSON.stringify(t.predict.locked)) : null
+  };
+}
+// Why a start cannot be taken back, or null: only while nothing in the bracket has happened - no
+// result, no score sent, no veto or roll begun, no match time, nobody writing in a match chat, no
+// seed having picked an opponent.
+function unstartBlocker(t) {
+  const picking = t.status === 'drafted' && t.pickPhase && t.pickPhase.status === 'open';
+  if (t.status !== 'running' && !picking) return 'The bracket has not started';
+  if (!t.preStart) return 'This bracket was started before a start could be taken back';
+  if (picking && Object.keys(t.pickPhase.picks || {}).length) return 'A seed has already picked an opponent';
+  for (const m of (t.matches || [])) {
+    if (matchTouched(m)) return 'A match has already been played, reported or vetoed';
+    if (m.veto && m.veto.roll && Object.keys(m.veto.roll.n || {}).length) return 'Players have already rolled for a veto';
+    if (m.time || m.timeProp) return 'A match time has been set';
+  }
+  for (const k of Object.keys(t.chat || {})) {
+    if (k.indexOf('match:') === 0 && (t.chat[k] || []).some(x => !x.sys)) return 'Players have written in a match chat';
+  }
+  return null;
+}
 function matchTouched(m) {
   if (m.status === 'done' || m.status === 'live') return true;
   if (Array.isArray(m.games) && m.games.length) return true;
@@ -6173,6 +6205,8 @@ async function handleAPI(req, res, url) {
         if (mineM && mineM.teamId) memberTeamId = mineM.teamId;
       }
       view.tlog = organizer ? (t.log || []).slice(-300).reverse() : undefined;
+      // whether the bracket start can be taken back now (decision 127)
+      view.canUnstart = (organizer && !unstartBlocker(t)) ? 1 : 0;
       // Publishing with a second account (decision 51): where this draft stands, for its
       // organizers and for the people who may approve it. Nobody else sees who requested or wrote.
       const approver = isApprover(req);
@@ -7576,6 +7610,12 @@ async function handleAPI(req, res, url) {
       return null;
     }
 
+    // A signup request not accepted yet is not a player yet (decision 127): such a player was able to
+    // make or join a team, and when the signups closed (which drops the requests) their team stayed
+    // in, with players who were no longer there.
+    const PENDING_SELF = 'Your signup has not been accepted yet: an organizer has to accept it first';
+    const pendingOther = p => p.name + '\u2019s signup has not been accepted yet: accept it on the Players tab first';
+
     // drop a player's pending join requests everywhere (they got a team, withdrew, or were removed)
     function clearJoinRequests(playerId) {
       (t.teams || []).forEach(tm => { if (tm.joinRequests) tm.joinRequests = tm.joinRequests.filter(r => r.playerId !== playerId); if (tm.invites) tm.invites = tm.invites.filter(iv => iv.playerId !== playerId); });
@@ -7584,6 +7624,7 @@ async function handleAPI(req, res, url) {
     if (sub === 'create_team') {
       const me = actingPlayer(b);
       if (!me) return json(res, 401, { error: 'Sign up first, then create a team' });
+      if (me.pending) return bad(res, PENDING_SELF);
       if (me.teamId) return bad(res, 'Leave your current team first');
       const name = cleanName(b.name, 30);
       if (!name) return bad(res, 'Team name required');
@@ -7677,6 +7718,7 @@ async function handleAPI(req, res, url) {
       const p = playerById(t, b.playerId);
       if (!p) return bad(res, 'Player not found');
       if (p.teamId) return bad(res, 'That player is already on a team');
+      if (p.pending) return bad(res, pendingOther(p));
       const name = cleanName(b.name, 30) || (p.name + "'s team");
       if (t.teams.some(x => (x.name || '').toLowerCase() === name.toLowerCase())) return bad(res, 'That team name is taken');
       const team = { id: 't' + uid(4), name, seed: 0, captainId: p.id, playerIds: [p.id], captainToken: uid(10), eliminated: false, out: null, createdAt: now(), checkedIn: false };
@@ -7707,6 +7749,7 @@ async function handleAPI(req, res, url) {
     if (sub === 'request_join') {
       const me = actingPlayer(b);
       if (!me) return json(res, 401, { error: 'Sign up first' });
+      if (me.pending) return bad(res, PENDING_SELF);
       if (me.teamId) return bad(res, 'Leave your current team first');
       const team = teamById(t, b.teamId);
       if (!team) return bad(res, 'Team not found');
@@ -7743,6 +7786,7 @@ async function handleAPI(req, res, url) {
       if (b.accept) {
         const p = playerById(t, jr.playerId);
         if (!p) return bad(res, 'That player is no longer signed up');
+        if (p.pending) { team.joinRequests.splice(idx, 0, jr); return bad(res, pendingOther(p)); }
         if (p.teamId) return bad(res, 'That player already joined another team');
         if (team.playerIds.length >= t.teamSize) return bad(res, 'Your team is already full');
         // captains are bound by the team rating cap; organizers may override it
@@ -7773,6 +7817,7 @@ async function handleAPI(req, res, url) {
       const target = playerById(t, b.playerId);
       if (!target) return bad(res, 'Player not found');
       if (target.teamId) return bad(res, 'That player is already on a team');
+      if (target.pending) return bad(res, pendingOther(target));
       if (team.playerIds.length >= t.teamSize) return bad(res, 'Your team is already full');
       team.invites = team.invites || [];
       if (team.invites.some(iv => iv.playerId === target.id)) return json(res, 200, { ok: true, already: 1 });
@@ -7804,6 +7849,7 @@ async function handleAPI(req, res, url) {
       if (idx < 0) return bad(res, 'That invite is no longer available');
       team.invites.splice(idx, 1);
       if (b.accept) {
+        if (me.pending) { team.invites.splice(idx, 0, { playerId: me.id, name: me.name, at: now() }); return bad(res, PENDING_SELF); }
         if (me.teamId) return bad(res, 'Leave your current team first');
         if (team.playerIds.length >= t.teamSize) return bad(res, 'That team is now full');
         const cap = teamCapViolation(team, me);
@@ -7894,6 +7940,7 @@ async function handleAPI(req, res, url) {
       if (!canOrganize(t, req, b)) return json(res, 403, { error: 'Organizer rights required' });
       const p = playerById(t, b.playerId);
       if (!p) return bad(res, 'Player not found');
+      if (b.teamId && p.pending) return bad(res, pendingOther(p));
       // remove from current team first
       if (p.teamId) {
         const cur = teamById(t, p.teamId);
@@ -9802,6 +9849,45 @@ async function handleAPI(req, res, url) {
 
       if (a === 'reopen_signups') {
         if (['signup', 'draft', 'drafted'].indexOf(t.status) < 0) return bad(res, 'Bracket already started');
+        // an opponent pick phase still open, and the bracket start it came from, go too
+        delete t.pickPhase; delete t.pickFor; delete t.preStart;
+        // Open teams (decision 127, his organizer: "We need 'Reopen' not to reset the page to its
+        // original state, but to roll back to the step where the teams were collected but not
+        // locked"): the players made these teams, so reopening only unlocks them, and the teams the
+        // lock set aside (not full, over the limit) come back as they were.
+        if (t.formation === 'open') {
+          if (t.status === 'signup') return json(res, 200, { ok: true, teams: t.teams.length });
+          t.status = 'signup';
+          t.plannedR1 = null;
+          let back = 0;
+          for (const x of (t.lockedAside || [])) {
+            const ids = (x.playerIds || []).filter(pid => { const q = playerById(t, pid); return q && !q.teamId && !q.pending; });
+            if (!ids.length) continue;
+            let name = x.name, k = 2;
+            while (t.teams.some(y => String(y.name || '').toLowerCase() === String(name || '').toLowerCase())) name = x.name + ' (' + (k++) + ')';
+            const tm = Object.assign({}, x, { name, playerIds: ids, captainId: ids.indexOf(x.captainId) >= 0 ? x.captainId : ids[0], joinRequests: [] });
+            delete tm.division;
+            t.teams.push(tm);
+            ids.forEach(pid => { playerById(t, pid).teamId = tm.id; });
+            back++;
+          }
+          // the join requests the lock voided (on the teams that entered and on those set aside),
+          // from players still without a team, once every team is back
+          const reqs = Object.assign({}, t.lockedRequests || {});
+          for (const x of (t.lockedAside || [])) if ((x.joinRequests || []).length && !reqs[x.id]) reqs[x.id] = x.joinRequests;
+          for (const tm of t.teams) {
+            delete tm.division;
+            const old = reqs[tm.id];
+            if (old && !(tm.joinRequests || []).length && tm.playerIds.length < t.teamSize) tm.joinRequests = old.filter(r => { const q = playerById(t, r.playerId); return q && !q.teamId && !q.pending; });
+          }
+          delete t.lockedAside; delete t.lockedRequests;
+          t.subs = [];
+          for (const p of t.players) delete p.noShow;
+          tlog(t, req, b.admin, 'reopened signups (the teams stay' + (back ? '; ' + back + ' set aside at the lock ' + (back === 1 ? 'is' : 'are') + ' back' : '') + ')');
+          saveDB();
+          return json(res, 200, { ok: true, teams: t.teams.length });
+        }
+        delete t.lockedAside; delete t.lockedRequests;
         t.status = 'signup';
         t.teams = []; t.draft = null; t.subs = [];
         t.draftDone = null;
@@ -10038,7 +10124,7 @@ async function handleAPI(req, res, url) {
       }
 
       // request-mode signups that were never approved don't enter the tournament
-      if (a === 'form_teams' || a === 'generate' || a === 'close') {
+      if (a === 'generate' || a === 'close') {
         const dropped = t.players.filter(p => p.pending);
         if (dropped.length) {
           dropped.forEach(p => clearJoinRequests(p.id));
@@ -10049,8 +10135,37 @@ async function handleAPI(req, res, url) {
       if (a === 'form_teams') {
         if (t.formation === 'draft') return bad(res, 'This tournament drafts teams');
         if (t.status !== 'signup') return bad(res, 'Teams already formed');
+        // A lock that fails (too few full teams, say) changes nothing (decision 127): it used to have
+        // dropped the signup requests and logged the lock already.
+        const undo = JSON.stringify({ players: t.players, teams: t.teams, subs: t.subs || [] });
+        const dropped = t.players.filter(p => p.pending);
+        if (dropped.length) {
+          dropped.forEach(p => clearJoinRequests(p.id));
+          // and out of any team they were let into (decision 127): a team does not keep players who
+          // are no longer signed up; one left empty goes
+          const gone = new Set(dropped.map(p => p.id));
+          for (const tm of (t.teams || [])) {
+            if (!(tm.playerIds || []).some(id => gone.has(id))) continue;
+            tm.playerIds = tm.playerIds.filter(id => !gone.has(id));
+            if (gone.has(tm.captainId)) tm.captainId = tm.playerIds[0] || null;
+          }
+          t.teams = (t.teams || []).filter(tm => (tm.playerIds || []).length);
+          t.players = t.players.filter(p => !p.pending);
+        }
+        // the open teams as they stand, so that reopening the signups can give them back (decision 127)
+        const before = t.formation === 'open' ? JSON.parse(JSON.stringify(t.teams || [])) : null;
         const err = (t.formation === 'open') ? finalizeOpenTeams(t) : formTeamsGrouped(t);
-        if (err) return bad(res, err);
+        if (err) {
+          const u = JSON.parse(undo);
+          t.players = u.players; t.teams = u.teams; t.subs = u.subs;
+          return bad(res, err);
+        }
+        tlog(t, req, b.admin, 'closed signups & locked ' + (t.teamSize === 1 ? 'entrants' : 'teams'));
+        if (before) {
+          t.lockedAside = before.filter(x => !t.teams.some(y => y.id === x.id));
+          t.lockedRequests = {};
+          for (const x of before) if ((x.joinRequests || []).length && t.teams.some(y => y.id === x.id)) t.lockedRequests[x.id] = x.joinRequests;
+        }
         // The ready check on a solo field left these players out (decision 53): say so, by name.
         if (t.formation === 'solo' && (t.subs || []).length) {
           const out = t.subs.map(pid => (playerById(t, pid) || {}).name).filter(Boolean);
@@ -10107,6 +10222,30 @@ async function handleAPI(req, res, url) {
         return json(res, 200, { ok: true });
       }
 
+      // Take back the start (decision 127): the bracket goes and the teams are locked as before it
+      // started, as long as nothing in it has happened yet (see unstartBlocker).
+      if (a === 'unstart_bracket') {
+        const why = unstartBlocker(t);
+        if (why) return bad(res, why);
+        const ps = t.preStart;
+        for (const k of UNSTART_KEYS) {
+          if (Object.prototype.hasOwnProperty.call(ps.vals, k)) t[k] = ps.vals[k];
+          else delete t[k];
+        }
+        for (const tm of (t.teams || [])) {
+          const o = (ps.teams || []).find(x => x.id === tm.id);
+          if (!o) continue;
+          for (const k of UNSTART_TEAM_KEYS) { if (Object.prototype.hasOwnProperty.call(o, k)) tm[k] = o[k]; else delete tm[k]; }
+        }
+        if (t.predict) { if (ps.predictLocked) t.predict.locked = ps.predictLocked; else delete t.predict.locked; }
+        for (const k of Object.keys(t.chat || {})) if (k.indexOf('match:') === 0) delete t.chat[k];
+        for (const k of Object.keys(t.chatPings || {})) if (k.indexOf('match:') === 0) delete t.chatPings[k];
+        delete t.preStart;
+        tlog(t, req, b.admin, 'took back the start: the bracket is gone, the teams are locked as before');
+        saveDB();
+        return json(res, 200, { ok: true });
+      }
+
       if (a === 'start_bracket') {
         if (t.status !== 'drafted') return bad(res, 'Form teams first');
         const n = t.teams.length;
@@ -10120,6 +10259,9 @@ async function handleAPI(req, res, url) {
           if (t.stopAtAlive < 2) return bad(res, 'Stopping at 1 survivor is just playing the tournament out - set 2 or more, or turn it off.');
           if (t.stopAtAlive >= n) return bad(res, 'This tournament is set to stop when ' + t.stopAtAlive + ' are left, but only ' + n + ' entered. Lower it, or turn it off on the Format panel.');
         }
+        // What the start changes, kept so that it can be taken back (decision 127); a start again
+        // while the seeds pick their opponents keeps the first one's.
+        if (!(t.pickPhase && t.pickPhase.status === 'open' && t.preStart)) t.preStart = startSnapshot(t);
         // The tournament is starting: pending and declined invites are no longer relevant.
         t.invites = (t.invites || []).filter(i => (t.players || []).some(pl => pl.fafId === i.fafId));
         // The proposer locked the format (decision 59): the lengths come from the plan as proposed.
