@@ -829,9 +829,16 @@ function drawOpenTeams(el) {
     html += `<div class="panel section"><h2>Teams</h2>
       <p class="muted small">Log in with FAF and sign up (Players tab) to create or join a team.</p>
       <button class="btn faf" id="otLogin" style="max-width:280px">Log in with FAF</button></div>`;
+  } else if (!myPlayer && admin) {
+    // an organizer who does not play (decision 127): how they make the teams themselves
+    html += `<div class="panel section"><h2>Making the teams</h2>
+      <p class="muted small">Players make their own teams here. You can make them too: add players on the <a href="#" data-goto="players">Players</a> tab (they show up under Free agents below), then <strong>+ New team from a free agent</strong> makes one of them a captain, and <strong>assign\u2192</strong> puts the others in.</p></div>`;
   } else if (!myPlayer) {
     html += `<div class="panel section"><h2>Teams</h2>
       <p class="muted small">Sign up first on the <a href="#" data-goto="players">Players</a> tab, then come back to create or join a team.</p></div>`;
+  } else if (myPlayer.pending) {
+    html += `<div class="panel section"><h2>Teams</h2>
+      <p class="muted small">Your signup has not been accepted yet. Once an organizer accepts it, you can create or join a team here.</p></div>`;
   } else if (myTeam) {
     const mates = myTeam.playerIds.map(pid => T.players.find(p => p.id === pid)).filter(Boolean);
     const isCap = myTeam.captainId === myPlayer.id;
@@ -866,7 +873,7 @@ function drawOpenTeams(el) {
   }
 
   // ---- check-in deadline (status only; the organizer sets it on the Admin tab) ----
-  const canJoin = myPlayer && !myTeam;
+  const canJoin = myPlayer && !myTeam && !myPlayer.pending;   // a signup request waits to be accepted first
   if (T.checkInDeadline) {
     const dl = new Date(T.checkInDeadline);
     const passed = Date.now() > T.checkInDeadline;
@@ -930,7 +937,8 @@ function drawOpenTeams(el) {
   };
 
   if (!T.teams.length) {
-    html += '<div class="panel section"><h2>Teams</h2><div class="empty">No teams yet. Be the first to create one.</div></div>';
+    html += '<div class="panel section"><h2>Teams</h2><div class="empty">No teams yet. ' + (admin ? 'Make one from a free agent below, or let the players make theirs.' : 'Be the first to create one.') + '</div></div>';
+    html += '<!--FREEAGENTS-->';
   } else {
     html += `<div class="panel section"><h2>Participants <span class="h2-strong">(${participants.length}${cap ? ' of ' + cap : ''}${T.minTeams ? ', min ' + T.minTeams : ''})</span></h2>${minMaxNote}`;
     html += participants.length ? `<p class="muted small" style="margin:-4px 0 10px">Places are <strong>first come, first served</strong> \u2014 by when a team filled up.${cap ? ' <strong>Sign up even if it looks full:</strong> anyone beyond the cap joins the waiting list, and teams that drop out or fail to check in are replaced from it, so waiting teams regularly get in.' : ''} The <span class="tc-seed" style="margin:0">#</span> is each team's ${seeded ? 'seed' : 'projected seed (by combined rating) — final seeds are set when the organizer locks teams'}.</p>` : '';
@@ -953,8 +961,9 @@ function drawOpenTeams(el) {
 
   // ---- free agents (players not on a team) ----
   // Kept prominent and explicitly sorted: these are the people captains are recruiting, so they
-  // get a real card grid with a sort control rather than a wrapped list of chips.
-  const unteamed = T.players.filter(p => !p.teamId);
+  // get a real card grid with a sort control rather than a wrapped list of chips. A signup request
+  // not accepted yet is not a free agent (decision 127): it waits on the Players tab.
+  const unteamed = T.players.filter(p => !p.teamId && !p.pending);
   // the viewer can invite if they captain a team that still has room (or is an organizer)
   const myCapTeam = (myTeam && myPlayer && myTeam.captainId === myPlayer.id && myTeam.playerIds.length < size) ? myTeam : null;
   let freeAgentsHtml = '';
@@ -1100,7 +1109,7 @@ function drawOpenTeams(el) {
   // organizer: build a team around a free agent (#6)
   const otOrgCreate = document.getElementById('otOrgCreate');
   if (otOrgCreate) otOrgCreate.onclick = () => {
-    const free = T.players.filter(p => !p.teamId);
+    const free = T.players.filter(p => !p.teamId && !p.pending);
     if (!free.length) return toast('No free agents to team up', true);
     modal(`<h3>New team from a free agent</h3>
       <label>Player (becomes captain)</label>
@@ -1128,9 +1137,17 @@ function organizerAssignPlayer(playerId) {
   const opts = teamsWithSpace.map(x => `<option value="${x.id}">${esc(x.name)} (${x.playerIds.length}/${size})</option>`).join('');
   modal(`<h3>Assign ${esc(p.name)}</h3>
     ${teamsWithSpace.length ? `<label>Add to team</label><select id="apSel" style="width:100%">${opts}</select>`
-      : '<p class="muted small">No teams have open slots. Create one first (as a player) or free up space.</p>'}
+      : '<p class="muted small">No team has a free place yet.</p>'}
+    <label style="margin-top:12px">${teamsWithSpace.length ? 'Or start' : 'Start'} a new team with ${esc(p.name)} as captain <span class="muted small">(team name optional)</span></label>
+    <div class="row" style="gap:8px"><input type="text" id="apNewName" maxlength="30" autocomplete="off" placeholder="${esc(p.name + '\'s team')}" style="flex:1"><button class="btn ghost" id="apNew">New team</button></div>
     <div class="actions"><button class="btn ghost" id="apCancel">Cancel</button>${teamsWithSpace.length ? '<button class="btn primary" id="apGo">Assign</button>' : ''}</div>`, root => {
     root.querySelector('#apCancel').onclick = closeModal;
+    root.querySelector('#apNew').onclick = async () => {
+      try {
+        await api('/api/t/' + T.id + '/org_create_team', { playerId, name: root.querySelector('#apNewName').value.trim(), admin: adminToken() });
+        closeModal(); toast('Team created'); await refresh();
+      } catch (e) { toast(e.message, true); }
+    };
     const go = root.querySelector('#apGo');
     if (go) go.onclick = async () => {
       try {
@@ -2073,6 +2090,13 @@ function drawTeams(el, opts) {
   };
   const ro = document.getElementById('reopen');
   if (ro) ro.onclick = async () => {
+    // what reopening does depends on how the teams were made (decision 127)
+    const what = T.formation === 'open'
+      ? 'The teams stay as they are, unlocked, and the teams set aside at the lock come back.'
+      : T.formation === 'draft'
+        ? 'The draft is reset: the teams and every pick go, and the draft starts again from the beginning.'
+        : 'The entrants are unlocked, and are locked again when you close the signups.';
+    if (!confirm('Reopen signups? ' + what)) return;
     try { await api('/api/t/' + T.id + '/phase', { action: 'reopen_signups', admin: adminToken() }); await refresh(); }
     catch (e) { toast(e.message, true); }
   };
