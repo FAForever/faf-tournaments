@@ -2778,7 +2778,7 @@ async function mountChat(host, room, label, opts) {
       <button type="button" class="crb-x js-replycancel" title="Cancel reply">×</button>
     </div>
     <div class="chat-input">
-      <div class="chat-inwrap"><input type="text" class="js-chattext" maxlength="500" placeholder="${viewerIsOrganizer() ? 'Message… (@everyone to ping all entrants, @name to mention, !roll for 1–100)' : 'Message… (!roll for 1–100, !organizer to ping the organizers, @name to mention)'}" autocomplete="off"><div class="chat-mentions js-mentions" style="display:none"></div></div>
+      <div class="chat-inwrap"><input type="text" class="js-chattext"${viewerIsOrganizer() ? '' : ' maxlength="500"'} placeholder="${viewerIsOrganizer() ? 'Message… (@everyone to ping all entrants, @name to mention, !roll for 1–100)' : 'Message… (!roll for 1–100, !organizer to ping the organizers, @name to mention)'}" autocomplete="off"><div class="chat-mentions js-mentions" style="display:none"></div></div>
       <button class="btn primary small js-chatsend">Send</button>
       ${viewerIsOrganizer() ? '' : '<button class="btn ghost small js-chatping" title="Flags this chat for the organizers so they know you need help">\u{1F514} Ping organizer</button>'}
     </div>

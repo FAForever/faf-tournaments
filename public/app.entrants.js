@@ -1333,6 +1333,7 @@ function laterDivisionsHTML(only) {
         <label class="prop-cb" style="margin-top:8px"><input type="checkbox" data-dvk="${d}:live"${vc.live ? ' checked' : ''}> Show votes live</label>
         <label class="prop-cb"><input type="checkbox" data-dvk="${d}:autoStart"${vc.autoStart === 0 ? '' : ' checked'}> Start the vote as soon as the ${esc(divisionNameOf(d - 1))} draft is over (off: you start it, and can replace a candidate first)</label>
         <label class="prop-cb"><input type="checkbox" data-dvk="${d}:autoDraft"${vc.autoDraft === 0 ? '' : ' checked'}> Start the draft as soon as the vote is over</label>
+        <label class="prop-cb"><input type="checkbox" data-dvk="${d}:electedNoVote"${vc.electedNoVote ? ' checked' : ''}> Captains stop voting once they are voted in</label>
         <p class="muted small">Only the players nobody has drafted vote and can be voted for.</p>
       </div>
       <div class="muted small" data-divhint="${d}" style="margin-top:6px"></div>

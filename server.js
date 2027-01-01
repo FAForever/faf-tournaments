@@ -864,7 +864,8 @@ function noteVoteEvents(t, events) {
     const v = e.v;
     if (e.kind === 'started') {
       tpush(t, 'System', capVoteLabel(t, v) + ' started: ' + v.cfg.count + ' captains, one at a time, ' + v.cfg.minutes + ' minute' + (v.cfg.minutes === 1 ? '' : 's') + ' each. '
-        + v.voterIds.length + ' player' + (v.voterIds.length === 1 ? '' : 's') + ' vote; ' + v.candidateIds.length + ' can be voted for' + (v.cfg.live ? ' (votes shown live)' : '') + '.');
+        + v.voterIds.length + ' player' + (v.voterIds.length === 1 ? '' : 's') + ' vote; ' + v.candidateIds.length + ' can be voted for' + (v.cfg.live ? ' (votes shown live)' : '')
+        + (v.cfg.electedNoVote ? '; the captains voted in stop voting' : '') + '.');
     } else if (e.kind === 'seat') {
       const r = e.res, of = ' of ' + v.cfg.count + ': ';
       const n = r.counts[r.winner] || 0;
@@ -3046,7 +3047,12 @@ function matchLabelCore(t, m) {
 // reachable for a team as soon as that team is slotted into the match, so advancing to a
 // new match (e.g. dropping to losers') adds its chat automatically.
 const CHAT_MAX = 500;      // messages kept per room
+// A player's message is cut at 500 characters. An organizer's is not cut (decision 128, Nuggets:
+// "Organizers should not have a chat length limit"), and neither is a message from Discord ("All
+// discord messages should be displayed in full"). CHAT_ORG_MAX only guards against a runaway paste:
+// a request carries at most 200 KB.
 const CHAT_MSG_LEN = 500;
+const CHAT_ORG_MAX = 40000;
 
 function chatMuted(t, fafId) {
   return !!(t.chatMutes && fafId && t.chatMutes[fafId]);
@@ -3319,7 +3325,7 @@ function chatPlainMsg(m) {
   }
   if (!m.dcmx && !m.dcmh && !(m.replyTo && m.replyTo.x)) return m;
   const out = Object.assign({}, m);
-  delete out.dcmh; delete out.dcmx; delete out.dcmAt;
+  delete out.dcmh; delete out.dcmx; delete out.dcmAt; delete out.dcmhs; delete out.dcmxs;
   if (m.dcmx) { const id = dcUnseal(m.dcmx); if (id) out.dcm = id; }
   if (m.replyTo && m.replyTo.x) {
     const o = dcOpenJSON(m.replyTo.x);
@@ -3351,7 +3357,7 @@ function dcText(d) {
   for (const a of (d.attachments || [])) extra.push('[file: ' + String(a.filename || 'file').slice(0, 60) + ']');
   for (const st of (d.sticker_items || [])) extra.push('[sticker: ' + String(st.name || '').slice(0, 40) + ']');
   if (extra.length) text = (text ? text + ' ' : '') + extra.join(' ');
-  return text.length > CHAT_MSG_LEN ? text.slice(0, CHAT_MSG_LEN - 3) + '...' : text;
+  return text;   // in full (decision 128): Discord itself keeps a message to 4000 characters
 }
 // The players in t whose Discord name (as they gave it) is this Discord account: its username, or
 // else its display name or nickname.
@@ -3381,7 +3387,7 @@ function dcAdd(t, d) {
   const ref = d.message_reference && d.message_reference.message_id;
   if (ref) {
     const rh = dcHash('m', ref);
-    const parent = list.find(m => m.dch === rh || m.dcmh === rh);
+    const parent = list.find(m => m.dch === rh || m.dcmh === rh || (m.dcmhs || []).indexOf(rh) >= 0);
     if (parent) { const pp = chatPlainMsg(parent); inner.replyTo = { id: parent.id, who: pp.who || '', text: String(pp.text || '').slice(0, 140) }; }
     else if (d.referenced_message) inner.replyTo = { id: '', who: dcAuthorName(d.referenced_message), text: dcText(d.referenced_message).slice(0, 140) };
   }
@@ -3429,7 +3435,7 @@ function dcOnRemove(channelId, ids) {
   if (!t) return;
   const gone = new Set((ids || []).map(id => dcHash('m', id)));
   const list = dcGlobal(t);
-  const keep = list.filter(m => !((m.dch && gone.has(m.dch)) || (m.dcmh && gone.has(m.dcmh))));
+  const keep = list.filter(m => !((m.dch && gone.has(m.dch)) || (m.dcmh && gone.has(m.dcmh)) || (m.dcmhs || []).some(h => gone.has(h))));
   if (keep.length === list.length) return;
   t.chat.global = keep;
   dcRev(t);
@@ -3492,17 +3498,29 @@ async function dcSend(tid, msgId) {
   const content = m.sys ? DISCORD.quiet(m.text)
     : (quote ? '> ' + DISCORD.quiet(quote.who) + ': ' + DISCORD.quiet(String(quote.text || '').replace(/\s+/g, ' ').slice(0, 100)) + '\n' : '')
       + DISCORD.toDiscordText(m.text, tok => look[tok] || null);
-  const body = { content: content.slice(0, 2000), username: DISCORD.hookUsername(m.sys ? DISCORD.HOOK_NAME : m.who), allowed_mentions: { parse: [], users: ids.slice(0, 100) } };
+  // over Discord's 2000 characters (an organizer's message, decision 128): several messages, one after the other
+  const parts = DISCORD.splitForDiscord(content, 2000);
+  const username = DISCORD.hookUsername(m.sys ? DISCORD.HOOK_NAME : m.who);
   if (dcLink(t) !== L) return;
-  try {
-    const r = await dcBot.post({ parentId: L.parentId, threadId: L.threadId }, body);
-    m.dcOut = 1;   // sent: kept after its copy's id goes (30 days), so it is never sent twice
-    if (r && r.id) { m.dcmh = dcHash('m', r.id); m.dcmx = dcSeal(String(r.id)); m.dcmAt = now(); }
-    if (L.error && dcLink(t) === L) { delete L.error; delete L.errorAt; dcPut(t, L); }
-  } catch (e) {
-    m.dcFail = 1;
-    dcProblem(t, L, e);
+  const sent = [];
+  let fail = null;
+  for (const part of parts) {
+    if (dcLink(t) !== L) break;
+    try {
+      const r = await dcBot.post({ parentId: L.parentId, threadId: L.threadId }, { content: part, username, allowed_mentions: { parse: [], users: ids.slice(0, 100) } });
+      sent.push(r && r.id ? String(r.id) : '');
+    } catch (e) { fail = e; break; }
   }
+  if (sent.length) {
+    m.dcOut = 1;   // sent: kept after its copies' ids go (30 days), so it is never sent twice
+    const got = sent.filter(Boolean);
+    if (got.length) { m.dcmh = dcHash('m', got[0]); m.dcmx = dcSeal(got[0]); m.dcmAt = now(); }
+    if (got.length > 1) { m.dcmhs = got.slice(1).map(id => dcHash('m', id)); m.dcmxs = dcSealJSON(got.slice(1)); }
+  }
+  if (fail) {
+    if (!sent.length) m.dcFail = 1;
+    dcProblem(t, L, fail);
+  } else if (L.error && dcLink(t) === L) { delete L.error; delete L.errorAt; dcPut(t, L); }
   saveDB();
 }
 // A line from the site to a linked place (link, unlink), under the bot's own name.
@@ -3553,7 +3571,7 @@ function dcSweepT(t, at) {
     const keep = [];
     for (const m of list) {
       if (m.dcx && (m.at < cut || (DC_KEY && !dcUnseal(m.dcx)))) { changed = true; continue; }
-      if ((m.dcmx || m.dcmh) && (m.dcmAt || m.at) < cut) { delete m.dcmx; delete m.dcmh; delete m.dcmAt; changed = true; }
+      if ((m.dcmx || m.dcmh) && (m.dcmAt || m.at) < cut) { delete m.dcmx; delete m.dcmh; delete m.dcmAt; delete m.dcmxs; delete m.dcmhs; changed = true; }
       if (m.replyTo && m.replyTo.x && (m.replyTo.at || 0) < cut) { m.replyTo = { id: '', who: '', text: '(a message from Discord, removed after 30 days)' }; changed = true; }
       keep.push(m);
     }
@@ -5893,7 +5911,7 @@ async function handleAPI(req, res, url) {
         if (t.status === 'draft' && t.draft && t.draft.voting) {
           if (sweepCapVote(t)) saveDB();
           const cvv = CAPVOTE.currentVote(t);
-          if (cvv && cvv.state === 'open' && cvv.round && cvv.voterIds.indexOf(meP.id) >= 0 && !cvv.round.ballots[meP.id]) {
+          if (cvv && cvv.state === 'open' && cvv.round && CAPVOTE.votesNow(cvv, meP.id) && !cvv.round.ballots[meP.id]) {
             out.push({ tId: t.id, tName: t.name, type: 'vote', tab: draftTab, text: 'Vote for captain ' + (cvv.round.seat + 1) + ' of ' + cvv.cfg.count });
           }
         }
@@ -9176,7 +9194,9 @@ async function handleAPI(req, res, url) {
       // Everyone posting must be identifiable so muting and attribution work.
       if (!sess && !organizer && !streamer) return json(res, 401, { error: 'Log in to chat' });
       if (sess && chatMuted(t, sess.fafId)) return json(res, 403, { error: 'You are muted in this tournament\u2019s chat' });
-      let text = String(b.text || '').trim().slice(0, CHAT_MSG_LEN);
+      let text = String(b.text || '').trim();
+      if (!organizer) text = text.slice(0, CHAT_MSG_LEN);
+      else if (text.length > CHAT_ORG_MAX) return bad(res, 'That message is ' + text.length.toLocaleString('en-US') + ' characters long: send it in parts of up to ' + CHAT_ORG_MAX.toLocaleString('en-US'));
       if (!text) return bad(res, 'Empty message');
       // A caster is always a logged-in FAF account now, so the anonymous fallback only ever
       // applies to the organizer link.
@@ -9375,9 +9395,9 @@ async function handleAPI(req, res, url) {
       // its copy on Discord goes too (decision 104); a message from Discord only leaves the site
       const delMsg = ((t.chat && t.chat[room]) || []).find(mm => mm.id === b.id);
       const delL = room === 'global' ? dcLink(t) : null;
-      const delCopy = delMsg && delMsg.dcmx ? dcUnseal(delMsg.dcmx) : null;
-      if (delCopy && delL && dcBot) {
-        dcBot.unpost({ parentId: delL.parentId, threadId: delL.threadId }, delCopy).catch(e => console.log('Discord: ' + ((e && e.message) || e)));
+      const delCopies = delMsg && delMsg.dcmx ? [dcUnseal(delMsg.dcmx)].concat((delMsg.dcmxs && dcOpenJSON(delMsg.dcmxs)) || []).filter(Boolean) : [];
+      if (delCopies.length && delL && dcBot) {
+        for (const id of delCopies) dcBot.unpost({ parentId: delL.parentId, threadId: delL.threadId }, id).catch(e => console.log('Discord: ' + ((e && e.message) || e)));
       }
       if (t.chat && t.chat[room]) t.chat[room] = t.chat[room].filter(mm => mm.id !== b.id);
       // Open chat panels only ask for messages newer than the last one they have, so they would

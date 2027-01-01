@@ -138,11 +138,13 @@ function capVoteNow() {
 function capVoteLeft(v) {
   return v.candidateIds.filter(id => v.seats.indexOf(id) < 0 && T.players.some(p => p.id === id && !p.teamId));
 }
+// May this player vote in the round now? Not a captain already voted in, with that option (decision 129).
+function capVoteVotes(v, id) { return !!id && v.voterIds.indexOf(id) >= 0 && !(v.cfg.electedNoVote && v.seats.indexOf(id) >= 0); }
 // For the banner at the top of the tournament: a voter who has not voted in this round yet.
 function capVoteTurn() {
   const v = capVoteNow();
   const me = myPlayerIdT();
-  if (!v || v.state !== 'open' || !v.round || !me || v.voterIds.indexOf(me) < 0 || v.round.mine) return null;
+  if (!v || v.state !== 'open' || !v.round || !me || !capVoteVotes(v, me) || v.round.mine) return null;
   return { text: 'Vote for captain ' + (v.round.seat + 1) + ' of ' + v.cfg.count + ' before the time runs out.',
     tab: draftTabKey(v.division), cta: 'Vote' };
 }
@@ -161,7 +163,9 @@ function capVoteHowText(r) {
 function capVotePanelHTML(d, v, admin) {
   const divName = (d && divisionsOnT()) ? divisionNameOf(d) + ' ' : '';
   const me = myPlayerIdT();
-  const amVoter = !!me && v.voterIds.indexOf(me) >= 0;
+  const amVoter = capVoteVotes(v, me);
+  // a captain voted in already, who stops voting (decision 129)
+  const mySeat = (me && v.cfg.electedNoVote && v.voterIds.indexOf(me) >= 0) ? v.seats.indexOf(me) : -1;
   let html = '<div class="panel section capvote" data-cvpanel="' + (d || 0) + '">';
   if (v.state === 'done') {
     html += `<h2>${esc(divName)}Captain vote <span class="h2-strong">is over</span></h2>
@@ -176,10 +180,11 @@ function capVotePanelHTML(d, v, admin) {
   const msLeft = paused ? (r.left || 0) : (r.endsAt - srvNow());
   html += `<div class="cv-head"><h2>${esc(divName)}Captain vote <span class="h2-strong">captain ${r.seat + 1} of ${v.cfg.count}</span></h2>
       <span class="cv-clock${paused ? ' paused' : ''}" data-cvclock="${paused ? '' : r.endsAt}" data-cvround="${r.n || 0}">${paused ? 'Paused: ' + fmtClock(msLeft) + ' left' : fmtClock(msLeft)}</span></div>
-    <p class="muted small">Who captains seed ${r.seat + 1}? Every voter has one vote and can change it until the time runs out; the most votes wins, and a tie goes to the higher rating. ${v.cfg.live ? 'Votes are shown live.' : 'Votes are secret: only the counts are shown, once this round is over.'}</p>`;
+    <p class="muted small">Who captains seed ${r.seat + 1}? Every voter has one vote and can change it until the time runs out; the most votes wins, and a tie goes to the higher rating. ${v.cfg.live ? 'Votes are shown live.' : 'Votes are secret: only the counts are shown, once this round is over.'}${v.cfg.electedNoVote ? ' The captains voted in already do not vote for the others.' : ''}</p>`;
   const mine = r.mine || null;
   const status = amVoter
     ? (paused ? 'The vote is paused.' : mine ? 'You voted for <strong>' + esc(pName(mine)) + '</strong>. You can change it until the time runs out.' : 'You have not voted yet.')
+    : mySeat >= 0 ? 'You are captain ' + (mySeat + 1) + ', so you do not vote for the other captains.'
     : (me ? 'You are not one of the voters (' + (v.cfg.voters > 0 ? 'the ' + v.cfg.voters + ' highest rated' + (d > 1 ? ' of the players left' : '') + ' vote'
         : d > 1 ? 'the players left vote' : 'everyone in the draft with a FAF account votes') + ').'
       : (fafAuth.enabled && !viewerLoggedIn() ? 'Log in with FAF to vote, if you are one of the voters.' : ''));
@@ -196,7 +201,7 @@ function capVotePanelHTML(d, v, admin) {
     return `<tr class="${isMine ? 'cv-row-mine' : ''}"><td>${esc(pName(id))}</td><td class="mono">${pRating(id) != null ? pRating(id) : '-'}</td>${live}<td style="text-align:right;white-space:nowrap">${act}</td></tr>`;
   }).join('');
   html += `<table class="cv-cands"><thead><tr><th>Candidate</th><th style="width:80px">Rating</th>${ballots ? '<th>Votes</th>' : ''}<th style="width:150px"></th></tr></thead><tbody>${rows}</tbody></table>
-    <p class="muted small" style="margin-top:8px">${r.voted || 0} of ${v.voterIds.length} voter${v.voterIds.length === 1 ? ' has' : 's have'} voted.</p>`;
+    <p class="muted small" style="margin-top:8px">${r.voted || 0} of ${r.eligible != null ? r.eligible : v.voterIds.length} voter${(r.eligible != null ? r.eligible : v.voterIds.length) === 1 ? ' has' : 's have'} voted.</p>`;
   if (admin) {
     html += `<div class="cv-ctl">
       ${paused ? '<button class="btn small" data-cvctl="resume">Resume</button>' : '<button class="btn small" data-cvctl="pause">Pause</button>'}
@@ -316,6 +321,7 @@ function voteFieldsHTML(cfg) {
     </div>
     <label class="prop-cb" style="margin-top:10px"><input type="checkbox" id="cvLive"${c.live ? ' checked' : ''}> Show votes live: everyone sees who votes for whom while a round runs (off: only the counts, after each round)</label>
     <label class="prop-cb"><input type="checkbox" id="cvAutoDraft"${c.autoDraft === 0 ? '' : ' checked'}> Start the draft as soon as the vote is over (off: you start it, and can replace a captain first)</label>
+    <label class="prop-cb"><input type="checkbox" id="cvElectedNoVote"${c.electedNoVote ? ' checked' : ''}> Captains stop voting once they are voted in: they do not vote for the later captains</label>
     <p class="muted small" style="margin-top:6px">One round per captain, in seed order: the first round elects the seed 1 captain, and so on. Every voter has one vote per round, can vote for themselves and can change it until the time runs out; the most votes wins, a tie goes to the higher rating. Voting needs a FAF account.</p>
     <div id="cvPreview" class="cap-count"></div>
   </div>`;
@@ -324,7 +330,8 @@ function readVoteFields() {
   const g = id => document.getElementById(id);
   if (!g('cvCands')) return null;
   const n = id => { const x = parseInt(g(id).value, 10); return isFinite(x) ? x : null; };
-  const o = { voters: n('cvVoters') || 0, minutes: n('cvMinutes') || 5, live: g('cvLive').checked ? 1 : 0, autoDraft: g('cvAutoDraft').checked ? 1 : 0 };
+  const o = { voters: n('cvVoters') || 0, minutes: n('cvMinutes') || 5, live: g('cvLive').checked ? 1 : 0, autoDraft: g('cvAutoDraft').checked ? 1 : 0,
+    electedNoVote: g('cvElectedNoVote') && g('cvElectedNoVote').checked ? 1 : 0 };
   if (n('cvCands') != null) o.candidates = n('cvCands');
   return o;
 }
